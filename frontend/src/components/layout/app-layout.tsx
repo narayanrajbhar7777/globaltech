@@ -73,10 +73,11 @@ export function AppLayout() {
   );
 
   return (
-    <div className="flex min-h-screen bg-background">
+    // Fixed to the viewport: the shell never scrolls, only regions inside it do.
+    <div className="flex h-screen overflow-hidden bg-background">
       {/* Desktop sidebar */}
       <aside className="hidden w-64 shrink-0 border-r border-sidebar-border bg-sidebar lg:block">
-        <div className="sticky top-0 h-screen">
+        <div className="h-full overflow-y-auto scrollbar-thin">
           <SidebarContent />
         </div>
       </aside>
@@ -104,8 +105,8 @@ export function AppLayout() {
         </div>
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-40 flex h-14 items-center gap-3 border-b bg-background/80 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/60">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <header className="z-40 flex h-14 shrink-0 items-center gap-3 border-b bg-background/80 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/60">
           <Button
             variant="ghost"
             size="icon"
@@ -148,7 +149,8 @@ export function AppLayout() {
           </DropdownMenu>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6">
+        {/* Pages fill this box; each decides which of its regions scrolls. */}
+        <main className="min-h-0 flex-1 overflow-hidden p-4 sm:p-6">
           <Outlet />
         </main>
       </div>

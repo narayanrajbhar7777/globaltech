@@ -78,7 +78,7 @@ export default function AdvancesPage() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl">
+    <div className="mx-auto flex h-full w-full max-w-6xl flex-col">
       <PageHeader
         title="Advances"
         description="Total advance paid per employee. Open a report to add or edit individual entries."
@@ -90,8 +90,8 @@ export default function AdvancesPage() {
         }
       />
 
-      <Card>
-        <div className="flex flex-col gap-3 border-b p-4 lg:flex-row lg:items-center">
+      <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="flex shrink-0 flex-col gap-3 border-b p-4 lg:flex-row lg:items-center">
           <div className="relative flex-1">
             <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -125,8 +125,8 @@ export default function AdvancesPage() {
         ) : rows.length === 0 ? (
           <EmptyState title="No employees found" description="Add employees before recording advances." />
         ) : (
-          <Table>
-            <TableHeader>
+          <Table containerClassName="min-h-0 flex-1">
+            <TableHeader className="sticky top-0 z-20 bg-card">
               <TableRow>
                 <TableHead className="w-[8rem]">Code</TableHead>
                 <TableHead>Name</TableHead>

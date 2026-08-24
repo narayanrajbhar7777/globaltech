@@ -254,133 +254,144 @@ function DailyTab() {
   }
 
   return (
-    <Card>
-      <div className="flex flex-col gap-3 border-b p-4 lg:flex-row lg:items-end lg:justify-between">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-          <div className="space-y-2">
-            <Label htmlFor="attendance-date">Attendance date</Label>
-            <div className="relative">
-              <CalendarDays className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                id="attendance-date"
-                type="date"
-                value={date}
-                onChange={(event) => setDate(event.target.value)}
-                className="w-full pl-9 sm:w-52"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="attendance-search">Find employee</Label>
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                id="attendance-search"
-                value={search}
-                onChange={(event) => handleSearchChange(event.target.value)}
-                placeholder="Search by name, code or role…"
-                className="w-full pl-9 sm:w-64"
-              />
-              {isPending && (
-                <Loader2 className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-muted-foreground" />
-              )}
-            </div>
+    <Card className="flex h-full min-h-0 flex-col overflow-hidden">
+      {/* Single header: date, search, bulk entry and every action on one bar. */}
+      <div className="flex shrink-0 flex-wrap items-end gap-3 border-b p-4">
+        <div className="space-y-1.5">
+          <Label htmlFor="attendance-date" className="text-xs text-muted-foreground">
+            Date
+          </Label>
+          <div className="relative">
+            <CalendarDays className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              id="attendance-date"
+              type="date"
+              value={date}
+              onChange={(event) => setDate(event.target.value)}
+              className="w-[10.5rem] pl-8"
+            />
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="mr-1 text-sm text-muted-foreground">
-            {selected.size} selected
+        <div className="space-y-1.5">
+          <Label htmlFor="attendance-search" className="text-xs text-muted-foreground">
+            Search
+          </Label>
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              id="attendance-search"
+              value={search}
+              onChange={(event) => handleSearchChange(event.target.value)}
+              placeholder="Name, code or role…"
+              className="w-[13rem] pl-8"
+            />
+            {isPending && (
+              <Loader2 className="absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-muted-foreground" />
+            )}
+          </div>
+        </div>
+
+        <div className="h-9 w-px bg-border" aria-hidden />
+
+        <div className="space-y-1.5">
+          <Label htmlFor="bulk-start" className="text-xs text-muted-foreground">
+            Start time
+          </Label>
+          <Input
+            id="bulk-start"
+            type="time"
+            value={bulk.startTime}
+            onChange={(event) => setBulk((prev) => ({ ...prev, startTime: event.target.value }))}
+            className="w-[8.5rem]"
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="bulk-end" className="text-xs text-muted-foreground">
+            End time
+          </Label>
+          <Input
+            id="bulk-end"
+            type="time"
+            value={bulk.endTime}
+            onChange={(event) => setBulk((prev) => ({ ...prev, endTime: event.target.value }))}
+            className="w-[8.5rem]"
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="bulk-lunch" className="text-xs text-muted-foreground">
+            Lunch hr
+          </Label>
+          <Input
+            id="bulk-lunch"
+            type="number"
+            min="0"
+            max="24"
+            step="0.25"
+            value={bulk.lunchHours}
+            disabled={!bulk.deductLunch}
+            onChange={(event) => setBulk((prev) => ({ ...prev, lunchHours: event.target.value }))}
+            className="w-[6rem]"
+          />
+        </div>
+
+        <label className="flex h-9 items-center gap-2 whitespace-nowrap text-sm">
+          <Checkbox
+            checked={bulk.deductLunch}
+            onCheckedChange={(checked) =>
+              setBulk((prev) => ({
+                ...prev,
+                deductLunch: checked === true,
+                lunchHours:
+                  checked === true && (Number(prev.lunchHours) || 0) === 0
+                    ? DEFAULT_SHIFT.lunchHours
+                    : prev.lunchHours,
+              }))
+            }
+            aria-label="Deduct lunch for all selected employees"
+          />
+          Deduct lunch
+        </label>
+
+        <Button
+          size="sm"
+          className="h-9"
+          onClick={() => applyBulk(false)}
+          disabled={loading || selectedVisible.length === 0}
+          title={`Apply ${bulk.startTime}–${bulk.endTime} to the selected rows`}
+        >
+          <Wand2 className="h-4 w-4" />
+          Apply ({selectedVisible.length})
+        </Button>
+
+        <div className="ml-auto flex flex-wrap items-end gap-2">
+          <span className="flex h-9 items-center whitespace-nowrap text-sm text-muted-foreground">
+            {selected.size} selected ·{' '}
+            {computeWorkingHours(bulk.startTime, bulk.endTime, effectiveLunch(bulk)).toFixed(2)} hr
           </span>
           <Button
             variant="outline"
             size="sm"
+            className="h-9"
             onClick={clearSelected}
             disabled={loading || selectedVisible.length === 0}
           >
             <Eraser className="h-4 w-4" />
             Clear
           </Button>
-          <Button onClick={saveSelected} disabled={saving || loading || selected.size === 0 || !dirty}>
+          <Button
+            className="h-9"
+            size="sm"
+            onClick={saveSelected}
+            disabled={saving || loading || selected.size === 0 || !dirty}
+          >
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-            Save selected ({selected.size})
+            Save ({selected.size})
           </Button>
         </div>
       </div>
-
-      {/* Bulk entry — appears once employees are selected, fills every selected row at once. */}
-      {selectedVisible.length > 0 && (
-        <div className="flex flex-col gap-3 border-b bg-muted/30 p-4 lg:flex-row lg:items-end">
-          <div className="space-y-2">
-            <Label htmlFor="bulk-start">Start time</Label>
-            <Input
-              id="bulk-start"
-              type="time"
-              value={bulk.startTime}
-              onChange={(event) => setBulk((prev) => ({ ...prev, startTime: event.target.value }))}
-              className="w-full sm:w-36"
-            />
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="bulk-end">End time</Label>
-            <Input
-              id="bulk-end"
-              type="time"
-              value={bulk.endTime}
-              onChange={(event) => setBulk((prev) => ({ ...prev, endTime: event.target.value }))}
-              className="w-full sm:w-36"
-            />
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="bulk-lunch">Lunch hr</Label>
-            <Input
-              id="bulk-lunch"
-              type="number"
-              min="0"
-              max="24"
-              step="0.25"
-              value={bulk.lunchHours}
-              disabled={!bulk.deductLunch}
-              onChange={(event) => setBulk((prev) => ({ ...prev, lunchHours: event.target.value }))}
-              className="w-full sm:w-28"
-            />
-          </div>
-
-          <label className="flex h-9 items-center gap-2 text-sm">
-            <Checkbox
-              checked={bulk.deductLunch}
-              onCheckedChange={(checked) =>
-                setBulk((prev) => ({
-                  ...prev,
-                  deductLunch: checked === true,
-                  lunchHours:
-                    checked === true && (Number(prev.lunchHours) || 0) === 0
-                      ? DEFAULT_SHIFT.lunchHours
-                      : prev.lunchHours,
-                }))
-              }
-              aria-label="Deduct lunch for all selected employees"
-            />
-            Deduct lunch
-          </label>
-
-          <div className="flex flex-wrap items-center gap-2 lg:ml-auto">
-            <span className="text-sm text-muted-foreground">
-              Actual {computeWorkingHours(bulk.startTime, bulk.endTime, effectiveLunch(bulk)).toFixed(2)} hr
-            </span>
-            <Button variant="outline" size="sm" onClick={() => applyBulk(true)} disabled={loading}>
-              Apply to empty
-            </Button>
-            <Button size="sm" onClick={() => applyBulk(false)} disabled={loading}>
-              <Wand2 className="h-4 w-4" />
-              Apply to selected ({selectedVisible.length})
-            </Button>
-          </div>
-        </div>
-      )}
 
       {loading ? (
         <TableSkeleton columns={5} />
@@ -391,8 +402,8 @@ function DailyTab() {
       ) : visibleRows.length === 0 ? (
         <EmptyState title="No matching employees" description={`Nothing matches “${search}”.`} />
       ) : (
-        <Table>
-          <TableHeader>
+        <Table containerClassName="min-h-0 flex-1">
+          <TableHeader className="sticky top-0 z-20 bg-card">
             <TableRow>
               <TableHead className="w-10">
                 <Checkbox
@@ -532,8 +543,8 @@ function MonthlyTab() {
   const grandTotal = rows.reduce((sum, row) => sum + row.totalHours, 0);
 
   return (
-    <Card>
-      <div className="flex flex-col gap-3 border-b p-4 sm:flex-row sm:items-center sm:justify-between">
+    <Card className="flex h-full min-h-0 flex-col overflow-hidden">
+      <div className="flex shrink-0 flex-col gap-3 border-b p-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <p className="text-sm font-medium">
             {monthLabel(month)} {year}
@@ -550,7 +561,7 @@ function MonthlyTab() {
       ) : rows.length === 0 ? (
         <EmptyState title="Nothing recorded" description="No attendance found for this month." />
       ) : (
-        <Table containerClassName="max-h-[70vh]">
+        <Table containerClassName="min-h-0 flex-1">
           <TableHeader className="sticky top-0 z-20 bg-card">
             <TableRow>
               <TableHead className="sticky left-0 z-30 w-24 bg-card">Code</TableHead>
@@ -615,19 +626,19 @@ function MonthlyTab() {
 
 export default function AttendancePage() {
   return (
-    <div className="mx-auto max-w-[100rem]">
+    <div className="mx-auto flex h-full w-full max-w-[100rem] flex-col">
       <PageHeader title="Attendance" description="Record daily hours and review the monthly grid." />
 
-      <Tabs defaultValue="daily">
-        <TabsList>
+      <Tabs defaultValue="daily" className="flex min-h-0 flex-1 flex-col">
+        <TabsList className="w-fit shrink-0">
           <TabsTrigger value="daily">Daily</TabsTrigger>
           <TabsTrigger value="monthly">Monthly</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="daily">
+        <TabsContent value="daily" className="min-h-0 flex-1 data-[state=inactive]:hidden">
           <DailyTab />
         </TabsContent>
-        <TabsContent value="monthly">
+        <TabsContent value="monthly" className="min-h-0 flex-1 data-[state=inactive]:hidden">
           <MonthlyTab />
         </TabsContent>
       </Tabs>

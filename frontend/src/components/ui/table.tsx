@@ -27,7 +27,11 @@ const TableFooter = React.forwardRef<HTMLTableSectionElement, React.HTMLAttribut
   ({ className, ...props }, ref) => (
     <tfoot
       ref={ref}
-      className={cn('border-t bg-muted/50 font-medium [&>tr]:last:border-b-0', className)}
+      // Sticky so running totals stay visible while the rows scroll.
+      className={cn(
+        'sticky bottom-0 z-20 border-t bg-muted font-medium [&>tr]:last:border-b-0',
+        className,
+      )}
       {...props}
     />
   ),

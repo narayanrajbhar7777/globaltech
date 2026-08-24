@@ -139,7 +139,7 @@ export default function SalaryPage() {
     .reduce((sum, row) => sum + row.netAmount, 0);
 
   return (
-    <div className="mx-auto max-w-7xl">
+    <div className="mx-auto flex h-full w-full max-w-7xl flex-col">
       <PageHeader
         title="Salary"
         description={`Calculate and finalise payouts for ${monthLabel(month)} ${year}.`}
@@ -154,7 +154,7 @@ export default function SalaryPage() {
         }
       />
 
-      <div className="mb-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="mb-4 grid shrink-0 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           label="Projected net"
           value={formatMoney(projectedTotals.net)}
@@ -187,7 +187,7 @@ export default function SalaryPage() {
         />
       </div>
 
-      <Card>
+      <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {loading ? (
           <TableSkeleton columns={8} />
         ) : error ? (
@@ -198,8 +198,8 @@ export default function SalaryPage() {
             description={`No active employees or attendance for ${monthLabel(month)} ${year}.`}
           />
         ) : (
-          <Table>
-            <TableHeader>
+          <Table containerClassName="min-h-0 flex-1">
+            <TableHeader className="sticky top-0 z-20 bg-card">
               <TableRow>
                 <TableHead className="w-10">
                   <Checkbox
@@ -304,7 +304,7 @@ export default function SalaryPage() {
         )}
       </Card>
 
-      <p className="mt-3 text-xs text-muted-foreground">
+      <p className="mt-3 shrink-0 text-xs text-muted-foreground">
         Amounts are recalculated on the server when you generate — gross = hours × hourly rate, net = gross
         minus deducted advances for the selected month. Payslips already marked <strong>Paid</strong> are
         skipped.

@@ -111,7 +111,7 @@ export default function DashboardPage() {
     data?.range.granularity === 'day' ? 'One bar per day' : 'One bar per month';
 
   return (
-    <div className="mx-auto max-w-7xl">
+    <div className="mx-auto flex h-full w-full max-w-7xl flex-col">
       <PageHeader
         title="Dashboard"
         description={
@@ -119,7 +119,7 @@ export default function DashboardPage() {
         }
       />
 
-      <Card className="mb-4">
+      <Card className="mb-4 shrink-0">
         <CardContent className="flex flex-col gap-4 p-4 xl:flex-row xl:items-end xl:justify-between">
           <DateRangeFilter value={range} onChange={setRange} />
           <div className="space-y-1.5">
@@ -138,6 +138,8 @@ export default function DashboardPage() {
         </CardContent>
       </Card>
 
+      {/* Only this region scrolls — the header and filters stay put. */}
+      <div className="min-h-0 flex-1 overflow-y-auto scrollbar-thin pb-1 pr-1">
       {error ? (
         <Card>
           <ErrorState message={error} onRetry={refetch} />
@@ -330,6 +332,7 @@ export default function DashboardPage() {
           </div>
         </>
       )}
+      </div>
     </div>
   );
 }

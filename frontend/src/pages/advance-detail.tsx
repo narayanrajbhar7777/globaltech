@@ -77,8 +77,8 @@ export default function AdvanceDetailPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl">
-      <Button asChild variant="ghost" size="sm" className="mb-3 -ml-2">
+    <div className="mx-auto flex h-full w-full max-w-5xl flex-col">
+      <Button asChild variant="ghost" size="sm" className="mb-3 -ml-2 w-fit shrink-0">
         <Link to="/advances">
           <ArrowLeft className="h-4 w-4" />
           All advances
@@ -105,7 +105,7 @@ export default function AdvanceDetailPage() {
         }
       />
 
-      <div className="mb-4 grid gap-4 sm:grid-cols-3">
+      <div className="mb-4 grid shrink-0 gap-4 sm:grid-cols-3">
         <StatCard
           label="Total advances"
           value={formatMoney(total)}
@@ -123,7 +123,7 @@ export default function AdvanceDetailPage() {
         />
       </div>
 
-      <Card>
+      <Card className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {loading ? (
           <TableSkeleton columns={5} />
         ) : error ? (
@@ -145,8 +145,8 @@ export default function AdvanceDetailPage() {
             }
           />
         ) : (
-          <Table>
-            <TableHeader>
+          <Table containerClassName="min-h-0 flex-1">
+            <TableHeader className="sticky top-0 z-20 bg-card">
               <TableRow>
                 <TableHead className="w-[7rem]">Code</TableHead>
                 <TableHead className="text-right">Amount</TableHead>
