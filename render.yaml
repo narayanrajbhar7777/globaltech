@@ -1,0 +1,33 @@
+# Render blueprint — deploys the API and a free PostgreSQL instance.
+# Import this repo at https://dashboard.render.com/blueprints
+services:
+  - type: web
+    name: ems-payroll-api
+    runtime: node
+    rootDir: backend
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npx prisma migrate deploy && npm run start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ems-payroll-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      - key: AUTH_REQUIRED
+        value: 'true'
+      # Set this to your deployed frontend origin after the first deploy.
+      - key: CORS_ORIGIN
+        value: https://your-frontend.vercel.app
+
+databases:
+  - name: ems-payroll-db
+    plan: free
+    databaseName: ems
+    user: ems

@@ -1,0 +1,95 @@
+// Employee Management and Payroll System — Prisma schema (PostgreSQL)
+// Docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  passwordHash String
+  name         String
+  role         String   @default("ADMIN")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model Employee {
+  id            String       @id @default(cuid())
+  code          String       @unique
+  name          String
+  role          String?      @default("Worker")
+  contactNo     String
+  joiningDate   DateTime
+  accountNumber String?
+  ifscCode      String?
+  bankName      String?
+  hourlyRate    Float        @default(0)
+  status        String       @default("ACTIVE") // ACTIVE, INACTIVE
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  attendances   Attendance[]
+  advances      Advance[]
+  salaries      Salary[]
+
+  @@index([status])
+  @@index([name])
+}
+
+model Attendance {
+  id                String   @id @default(cuid())
+  employeeId        String
+  employee          Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  date              DateTime
+  startTime         String // format HH:mm
+  endTime           String // format HH:mm
+  lunchHours        Float    @default(0)
+  totalWorkingHours Float
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@unique([employeeId, date])
+  @@index([date])
+}
+
+model Advance {
+  id             String   @id @default(cuid())
+  code           String   @unique
+  employeeId     String
+  employee       Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  dateTime       DateTime
+  amount         Float
+  note           String?
+  type           String // CASH, ONLINE
+  attachmentPath String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([employeeId])
+  @@index([dateTime])
+}
+
+model Salary {
+  id            String   @id @default(cuid())
+  employeeId    String
+  employee      Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  month         Int
+  year          Int
+  rate          Float
+  workingHours  Float
+  grossAmount   Float
+  advanceAmount Float
+  netAmount     Float
+  status        String   @default("GENERATED") // GENERATED, PAID
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([employeeId, month, year])
+  @@index([month, year])
+}
