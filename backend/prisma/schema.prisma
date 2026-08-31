@@ -1,4 +1,6 @@
 // Employee Management and Payroll System — Prisma schema (PostgreSQL)
+// Primary keys are auto-increment integers: 4 bytes per key instead of a
+// 25-char cuid, which keeps indexes and foreign keys small and fast.
 // Docs: https://pris.ly/d/prisma-schema
 
 generator client {
@@ -11,44 +13,62 @@ datasource db {
 }
 
 model User {
-  id           String   @id @default(cuid())
-  username     String   @unique
+  id           Int       @id @default(autoincrement())
+  username     String    @unique
   passwordHash String
   name         String
-  role         String   @default("ADMIN")
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  /// ADMIN sees every employee; EMPLOYEE sees only their own linked record.
+  role         String    @default("ADMIN")
+  /// Set for EMPLOYEE logins — the staff record this account may read.
+  employeeId   Int?      @unique
+  employee     Employee? @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([role])
 }
 
+/// Column lengths mirror the validation in employee.routes.ts, so an oversized
+/// value is rejected by the database even if it somehow bypasses the API.
 model Employee {
-  id            String       @id @default(cuid())
-  code          String       @unique
-  name          String
-  role          String?      @default("Worker")
-  contactNo     String
+  id            Int          @id @default(autoincrement())
+  name          String       @db.VarChar(30)
+  /// Free text, but the UI offers Welder/Fitter/Painter/Helper/Electrician.
+  role          String?      @default("Worker") @db.VarChar(12)
+  /// Exactly 10 digits.
+  contactNo     String       @db.VarChar(10)
   joiningDate   DateTime
-  accountNumber String?
-  ifscCode      String?
-  bankName      String?
+  dateOfBirth   DateTime?
+  /// Digits only, up to 20.
+  accountNumber String?      @db.VarChar(20)
+  ifscCode      String?      @db.VarChar(20)
+  bankName      String?      @db.VarChar(30)
   hourlyRate    Float        @default(0)
-  status        String       @default("ACTIVE") // ACTIVE, INACTIVE
+  /// Y = active, N = inactive.
+  status        String       @default("Y") @db.VarChar(1)
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
   attendances   Attendance[]
   advances      Advance[]
   salaries      Salary[]
+  /// Optional login for this employee.
+  user          User?
 
   @@index([status])
   @@index([name])
 }
 
 model Attendance {
-  id                String   @id @default(cuid())
-  employeeId        String
+  id                Int      @id @default(autoincrement())
+  employeeId        Int
   employee          Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   date              DateTime
   startTime         String // format HH:mm
   endTime           String // format HH:mm
+  /// Where each punch came from: DEVICE (biometric/kiosk) or MOBILE.
+  /// Null on rows recorded before punch sources were tracked.
+  inSource          String?  @db.VarChar(6)
+  outSource         String?  @db.VarChar(6)
   lunchHours        Float    @default(0)
   totalWorkingHours Float
   createdAt         DateTime @default(now())
@@ -59,9 +79,8 @@ model Attendance {
 }
 
 model Advance {
-  id             String   @id @default(cuid())
-  code           String   @unique
-  employeeId     String
+  id             Int      @id @default(autoincrement())
+  employeeId     Int
   employee       Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   dateTime       DateTime
   amount         Float
@@ -76,8 +95,8 @@ model Advance {
 }
 
 model Salary {
-  id            String   @id @default(cuid())
-  employeeId    String
+  id            Int      @id @default(autoincrement())
+  employeeId    Int
   employee      Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   month         Int
   year          Int

@@ -2,17 +2,17 @@ import { Prisma } from '@prisma/client';
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
+import { requireAdmin, scopedEmployeeId } from '../middleware/auth';
 import { removeUpload, upload } from '../middleware/upload';
 import { monthRange, parseDateOnly } from '../utils/datetime';
-import { ApiError, asyncHandler } from '../utils/http';
+import { ApiError, asyncHandler, parseId } from '../utils/http';
 
 const router = Router();
 
 const TYPES = ['CASH', 'ONLINE'] as const;
 
 const advanceSchema = z.object({
-  code: z.string().trim().max(32).optional(),
-  employeeId: z.string().trim().min(1, 'Employee is required'),
+  employeeId: z.coerce.number({ invalid_type_error: 'Employee is required' }).int().positive(),
   dateTime: z.string().trim().min(1, 'Date is required'),
   amount: z.coerce.number().positive('Amount must be greater than 0'),
   note: z.string().trim().max(500).optional().nullable(),
@@ -21,7 +21,7 @@ const advanceSchema = z.object({
 
 const listQuerySchema = z.object({
   search: z.string().trim().optional(),
-  employeeId: z.string().trim().optional(),
+  employeeId: z.coerce.number().int().positive().optional(),
   type: z.enum(TYPES).optional(),
   month: z.coerce.number().int().min(1).max(12).optional(),
   year: z.coerce.number().int().min(1970).max(9999).optional(),
@@ -40,19 +40,7 @@ function parseDateTime(value: string): Date {
   return date;
 }
 
-/** Next sequential advance code, e.g. ADV0042. */
-async function nextAdvanceCode(): Promise<string> {
-  const latest = await prisma.advance.findFirst({
-    where: { code: { startsWith: 'ADV' } },
-    orderBy: { code: 'desc' },
-    select: { code: true },
-  });
-  const current = latest ? Number.parseInt(latest.code.replace(/\D/g, ''), 10) : 0;
-  const next = Number.isFinite(current) ? current + 1 : 1;
-  return `ADV${String(next).padStart(4, '0')}`;
-}
-
-const employeeSelect = { select: { id: true, code: true, name: true, status: true } } as const;
+const employeeSelect = { select: { id: true, name: true, status: true } } as const;
 
 /** GET /api/advances */
 router.get(
@@ -61,7 +49,9 @@ router.get(
     const query = listQuerySchema.parse(req.query);
 
     const where: Prisma.AdvanceWhereInput = {};
-    if (query.employeeId) where.employeeId = query.employeeId;
+    const ownId = scopedEmployeeId(req);
+    if (ownId) where.employeeId = ownId;
+    else if (query.employeeId) where.employeeId = query.employeeId;
     if (query.type) where.type = query.type;
 
     if (query.month && query.year) {
@@ -76,10 +66,8 @@ router.get(
 
     if (query.search) {
       where.OR = [
-        { code: { contains: query.search, mode: 'insensitive' } },
         { note: { contains: query.search, mode: 'insensitive' } },
         { employee: { name: { contains: query.search, mode: 'insensitive' } } },
-        { employee: { code: { contains: query.search, mode: 'insensitive' } } },
       ];
     }
 
@@ -116,31 +104,30 @@ router.get(
             }
           : undefined;
 
-    const employeeWhere: Prisma.EmployeeWhereInput = {
-      OR: [{ status: 'ACTIVE' }, { advances: { some: dateFilter ? { dateTime: dateFilter } : {} } }],
-    };
+    const ownId = scopedEmployeeId(req);
+    const employeeWhere: Prisma.EmployeeWhereInput = ownId
+      ? { id: ownId }
+      : {
+          OR: [{ status: 'Y' }, { advances: { some: dateFilter ? { dateTime: dateFilter } : {} } }],
+        };
     if (query.search) {
       employeeWhere.AND = [
-        {
-          OR: [
-            { name: { contains: query.search, mode: 'insensitive' } },
-            { code: { contains: query.search, mode: 'insensitive' } },
-          ],
-        },
+        { OR: [{ name: { contains: query.search, mode: 'insensitive' } }] },
       ];
     }
 
     const [employees, grouped] = await Promise.all([
       prisma.employee.findMany({
         where: employeeWhere,
-        orderBy: { code: 'asc' },
-        select: { id: true, code: true, name: true, role: true, status: true },
+        orderBy: { name: 'asc' },
+        select: { id: true, name: true, role: true, status: true },
       }),
       prisma.advance.groupBy({
         by: ['employeeId'],
         where: {
           ...(dateFilter ? { dateTime: dateFilter } : {}),
           ...(query.type ? { type: query.type } : {}),
+          ...(ownId ? { employeeId: ownId } : {}),
         },
         _sum: { amount: true },
         _count: { _all: true },
@@ -155,7 +142,6 @@ router.get(
         const stats = byEmployee.get(employee.id);
         return {
           employeeId: employee.id,
-          code: employee.code,
           name: employee.name,
           role: employee.role,
           status: employee.status,
@@ -173,10 +159,15 @@ router.get(
   '/:id',
   asyncHandler(async (req, res) => {
     const advance = await prisma.advance.findUnique({
-      where: { id: req.params.id },
+      where: { id: parseId(req.params.id) },
       include: { employee: employeeSelect },
     });
     if (!advance) throw ApiError.notFound('Advance not found');
+
+    const ownId = scopedEmployeeId(req);
+    if (ownId && advance.employeeId !== ownId) {
+      throw ApiError.forbidden('You can only view your own advances');
+    }
     res.json(advance);
   }),
 );
@@ -184,6 +175,7 @@ router.get(
 /** POST /api/advances — JSON or multipart/form-data with an optional `attachment` file. */
 router.post(
   '/',
+  requireAdmin,
   upload.single('attachment'),
   asyncHandler(async (req, res) => {
     const input = advanceSchema.parse(req.body);
@@ -196,7 +188,6 @@ router.post(
 
     const advance = await prisma.advance.create({
       data: {
-        code: input.code?.toUpperCase() ?? (await nextAdvanceCode()),
         employeeId: input.employeeId,
         dateTime: parseDateTime(input.dateTime),
         amount: input.amount,
@@ -213,11 +204,12 @@ router.post(
 /** PUT /api/advances/:id */
 router.put(
   '/:id',
+  requireAdmin,
   upload.single('attachment'),
   asyncHandler(async (req, res) => {
     const input = advanceSchema.partial().parse(req.body);
 
-    const existing = await prisma.advance.findUnique({ where: { id: req.params.id } });
+    const existing = await prisma.advance.findUnique({ where: { id: parseId(req.params.id) } });
     if (!existing) throw ApiError.notFound('Advance not found');
 
     const removeAttachment = String(req.body?.removeAttachment ?? '').toLowerCase() === 'true';
@@ -230,7 +222,6 @@ router.put(
     const advance = await prisma.advance.update({
       where: { id: existing.id },
       data: {
-        code: input.code ? input.code.toUpperCase() : undefined,
         employeeId: input.employeeId,
         dateTime: input.dateTime ? parseDateTime(input.dateTime) : undefined,
         amount: input.amount,
@@ -249,8 +240,9 @@ router.put(
 /** DELETE /api/advances/:id */
 router.delete(
   '/:id',
+  requireAdmin,
   asyncHandler(async (req, res) => {
-    const existing = await prisma.advance.findUnique({ where: { id: req.params.id } });
+    const existing = await prisma.advance.findUnique({ where: { id: parseId(req.params.id) } });
     if (!existing) throw ApiError.notFound('Advance not found');
 
     await prisma.advance.delete({ where: { id: existing.id } });

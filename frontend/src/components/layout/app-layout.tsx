@@ -1,22 +1,20 @@
 import { LogOut, Menu, PanelsTopLeft, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
-import { NAV_ITEMS } from '@/components/layout/nav-items';
+import { navItemsFor } from '@/components/layout/nav-items';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { useAuth } from '@/context/auth-context';
 import { initialsOf } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
-function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
+function SidebarContent({
+  items,
+  onNavigate,
+}: {
+  items: ReturnType<typeof navItemsFor>;
+  onNavigate?: () => void;
+}) {
   return (
     <div className="flex h-full flex-col gap-1 p-3">
       <Link
@@ -28,13 +26,12 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
           <PanelsTopLeft className="h-5 w-5" />
         </span>
         <span className="flex flex-col leading-tight">
-          <span className="text-sm font-semibold">Payroll Suite</span>
-          <span className="text-xs text-muted-foreground">Employee management</span>
+          <span className="text-sm font-semibold">RRaj Fabricators</span>
         </span>
       </Link>
 
       <nav className="flex flex-1 flex-col gap-1">
-        {NAV_ITEMS.map((item) => (
+        {items.map((item) => (
           <NavLink
             key={item.to}
             to={item.to}
@@ -54,31 +51,31 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
           </NavLink>
         ))}
       </nav>
-
-      <p className="px-3 py-2 text-[11px] text-muted-foreground">v1.0.0 · Employee Payroll</p>
     </div>
   );
 }
 
 export function AppLayout() {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { user, logout } = useAuth();
+  const { user, isAdmin, logout } = useAuth();
   const location = useLocation();
 
   // Close the drawer whenever the route changes.
   useEffect(() => setMobileOpen(false), [location.pathname]);
 
-  const current = NAV_ITEMS.find((item) =>
+  const items = navItemsFor(isAdmin);
+  const current = items.find((item) =>
     item.to === '/' ? location.pathname === '/' : location.pathname.startsWith(item.to),
   );
 
   return (
     // Fixed to the viewport: the shell never scrolls, only regions inside it do.
-    <div className="flex h-screen overflow-hidden bg-background">
+    // 100dvh (not 100vh) so mobile browser chrome doesn't cut off the bottom.
+    <div className="flex h-[100dvh] overflow-hidden bg-background">
       {/* Desktop sidebar */}
       <aside className="hidden w-64 shrink-0 border-r border-sidebar-border bg-sidebar lg:block">
         <div className="h-full overflow-y-auto scrollbar-thin">
-          <SidebarContent />
+          <SidebarContent items={items} />
         </div>
       </aside>
 
@@ -100,7 +97,7 @@ export function AppLayout() {
             >
               <X className="h-4 w-4" />
             </Button>
-            <SidebarContent onNavigate={() => setMobileOpen(false)} />
+            <SidebarContent items={items} onNavigate={() => setMobileOpen(false)} />
           </aside>
         </div>
       )}
@@ -118,39 +115,33 @@ export function AppLayout() {
           </Button>
 
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-sm font-semibold sm:text-base">{current?.label ?? 'Payroll Suite'}</h1>
+            <h1 className="truncate text-sm font-semibold sm:text-base">{current?.label ?? 'RRaj Fabricators'}</h1>
             <p className="hidden truncate text-xs text-muted-foreground sm:block">{current?.description}</p>
           </div>
 
           <ThemeToggle />
 
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" className="gap-2 px-2">
-                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/15 text-xs font-semibold text-primary">
-                  {initialsOf(user?.name ?? 'Admin')}
-                </span>
-                <span className="hidden text-sm sm:inline">{user?.name ?? 'Admin'}</span>
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-52">
-              <DropdownMenuLabel className="flex flex-col">
-                <span>{user?.name}</span>
-                <span className="text-xs font-normal text-muted-foreground">
-                  @{user?.username} · {user?.role}
-                </span>
-              </DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => logout()}>
-                <LogOut className="h-4 w-4" />
-                Sign out
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <span className="hidden items-center gap-2 sm:flex">
+            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/15 text-xs font-semibold text-primary">
+              {initialsOf(user?.name ?? 'U')}
+            </span>
+            <span className="text-sm">{user?.name}</span>
+          </span>
+
+          {/* Sign out is a single click — no menu to open first. */}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => logout()}
+            className="gap-2 text-destructive hover:bg-destructive/10 hover:text-destructive"
+            title="Sign out"
+          >
+            <LogOut className="h-4 w-4" />
+          </Button>
         </header>
 
         {/* Pages fill this box; each decides which of its regions scrolls. */}
-        <main className="min-h-0 flex-1 overflow-hidden p-4 sm:p-6">
+        <main className="min-h-0 flex-1 overflow-hidden p-3 sm:p-4 lg:p-6">
           <Outlet />
         </main>
       </div>

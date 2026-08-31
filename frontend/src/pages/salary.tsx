@@ -25,7 +25,9 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { RecordCard, RecordCardList } from '@/components/record-card';
 import { useApiQuery } from '@/hooks/use-api-query';
+import { useIsMobile } from '@/hooks/use-media-query';
 import { ApiError, api } from '@/lib/api';
 import { formatHours, formatMoney, monthLabel } from '@/lib/format';
 import { useMonthState } from '@/pages/use-month-state';
@@ -37,11 +39,12 @@ function projectedNet(row: SalaryRow, deduct: boolean): number {
 }
 
 export default function SalaryPage() {
+  const isMobile = useIsMobile();
   const { month, year, setMonthYear } = useMonthState();
-  const [deductMap, setDeductMap] = useState<Record<string, boolean>>({});
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [deductMap, setDeductMap] = useState<Record<number, boolean>>({});
+  const [selected, setSelected] = useState<Set<number>>(new Set());
   const [generating, setGenerating] = useState(false);
-  const [statusBusy, setStatusBusy] = useState<string | null>(null);
+  const [statusBusy, setStatusBusy] = useState<number | null>(null);
 
   const { data, loading, error, refetch, setData } = useApiQuery<SalarySummaryResponse>(
     (signal) => api.get<SalarySummaryResponse>('/salary/summary', { month, year }, signal),
@@ -53,7 +56,9 @@ export default function SalaryPage() {
   // Reset per-row choices whenever a new month loads.
   useEffect(() => {
     if (!data) return;
-    setDeductMap(Object.fromEntries(data.rows.map((row) => [row.employeeId, row.deductAdvance])));
+    const deducts: Record<number, boolean> = {};
+    for (const row of data.rows) deducts[row.employeeId] = row.deductAdvance;
+    setDeductMap(deducts);
     setSelected(
       new Set(data.rows.filter((row) => row.workingHours > 0 && row.salaryStatus !== 'PAID').map((row) => row.employeeId)),
     );
@@ -76,7 +81,7 @@ export default function SalaryPage() {
   const allSelectable = rows.filter((row) => row.salaryStatus !== 'PAID');
   const allSelected = allSelectable.length > 0 && allSelectable.every((row) => selected.has(row.employeeId));
 
-  function toggleRow(employeeId: string, checked: boolean) {
+  function toggleRow(employeeId: number, checked: boolean) {
     setSelected((prev) => {
       const next = new Set(prev);
       if (checked) next.add(employeeId);
@@ -141,8 +146,6 @@ export default function SalaryPage() {
   return (
     <div className="mx-auto flex h-full w-full max-w-7xl flex-col">
       <PageHeader
-        title="Salary"
-        description={`Calculate and finalise payouts for ${monthLabel(month)} ${year}.`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <MonthPicker month={month} year={year} onChange={setMonthYear} />
@@ -197,6 +200,91 @@ export default function SalaryPage() {
             title="Nothing to calculate"
             description={`No active employees or attendance for ${monthLabel(month)} ${year}.`}
           />
+        ) : isMobile ? (
+          <>
+            <div className="flex shrink-0 items-center gap-2 border-b p-3 text-sm">
+              <Checkbox
+                checked={allSelected}
+                onCheckedChange={(checked) => toggleAll(checked === true)}
+                aria-label="Select all employees"
+              />
+              <span className="text-muted-foreground">
+                Select all · {selected.size} of {rows.length}
+              </span>
+            </div>
+            <RecordCardList>
+              {rows.map((row) => {
+                const deduct = deductMap[row.employeeId] ?? row.deductAdvance;
+                const isPaid = row.salaryStatus === 'PAID';
+                const net = row.generated ? row.netAmount : projectedNet(row, deduct);
+                return (
+                  <RecordCard
+                    key={row.employeeId}
+                    title={row.name}
+                    badge={
+                      row.generated ? (
+                        <Badge variant={isPaid ? 'success' : 'warning'}>
+                          {isPaid ? 'Paid' : 'Pending'}
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline">Not generated</Badge>
+                      )
+                    }
+                    value={formatMoney(net)}
+                    valueLabel="Net"
+                    leading={
+                      <Checkbox
+                        checked={selected.has(row.employeeId)}
+                        disabled={isPaid}
+                        onCheckedChange={(checked) => toggleRow(row.employeeId, checked === true)}
+                        aria-label={`Select ${row.name}`}
+                      />
+                    }
+                    fields={[
+                      { label: 'Hours', value: row.workingHours.toFixed(2) },
+                      { label: 'Days', value: row.daysPresent },
+                      { label: 'Rate', value: formatMoney(row.rate) },
+                      { label: 'Gross', value: formatMoney(row.grossAmount) },
+                      {
+                        label: 'Advances',
+                        value: row.advanceAmount > 0 ? formatMoney(row.advanceAmount) : '—',
+                      },
+                    ]}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <label className="flex items-center gap-2 text-sm">
+                        <Checkbox
+                          checked={deduct}
+                          disabled={isPaid || row.advanceAmount === 0}
+                          onCheckedChange={(checked) =>
+                            setDeductMap((prev) => ({ ...prev, [row.employeeId]: checked === true }))
+                          }
+                          aria-label={`Deduct advances for ${row.name}`}
+                        />
+                        Deduct advances
+                      </label>
+
+                      {row.generated && row.salaryId && (
+                        <Select
+                          value={row.salaryStatus ?? 'GENERATED'}
+                          onValueChange={(value) => void updateStatus(row, value as SalaryStatus)}
+                          disabled={statusBusy === row.salaryId}
+                        >
+                          <SelectTrigger className="h-8 w-32">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="GENERATED">Pending</SelectItem>
+                            <SelectItem value="PAID">Paid</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      )}
+                    </div>
+                  </RecordCard>
+                );
+              })}
+            </RecordCardList>
+          </>
         ) : (
           <Table containerClassName="min-h-0 flex-1">
             <TableHeader className="sticky top-0 z-20 bg-card">
@@ -208,7 +296,6 @@ export default function SalaryPage() {
                     aria-label="Select all employees"
                   />
                 </TableHead>
-                <TableHead className="w-[7.5rem]">Code</TableHead>
                 <TableHead className="min-w-[11rem]">Name</TableHead>
                 <TableHead className="text-right">Hours</TableHead>
                 <TableHead className="text-right">Rate</TableHead>
@@ -234,14 +321,13 @@ export default function SalaryPage() {
                         aria-label={`Select ${row.name}`}
                       />
                     </TableCell>
-                    <TableCell className="font-mono text-xs text-muted-foreground">{row.code}</TableCell>
                     <TableCell>
                       <div className="flex items-center gap-2">
                         <div className="min-w-0">
                           <p className="truncate font-medium">{row.name}</p>
                           <p className="text-xs text-muted-foreground">{row.daysPresent} days present</p>
                         </div>
-                        {row.status === 'INACTIVE' && <Badge variant="secondary">Inactive</Badge>}
+                        {row.status === 'N' && <Badge variant="secondary">Inactive</Badge>}
                       </div>
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{row.workingHours.toFixed(2)}</TableCell>
@@ -286,7 +372,7 @@ export default function SalaryPage() {
             </TableBody>
             <TableFooter>
               <TableRow>
-                <TableCell colSpan={3}>{rows.length} employees</TableCell>
+                <TableCell colSpan={2}>{rows.length} employees</TableCell>
                 <TableCell className="text-right tabular-nums">{projectedTotals.hours.toFixed(2)}</TableCell>
                 <TableCell />
                 <TableCell className="text-right tabular-nums">{formatMoney(projectedTotals.gross)}</TableCell>

@@ -10,6 +10,7 @@ import EmployeesPage from '@/pages/employees';
 import LoginPage from '@/pages/login';
 import NotFoundPage from '@/pages/not-found';
 import SalaryPage from '@/pages/salary';
+import SettingsPage from '@/pages/settings';
 
 function FullScreenLoader() {
   return (
@@ -28,6 +29,13 @@ function ProtectedRoutes() {
   return <AppLayout />;
 }
 
+/** Employee logins have no business on the staff-management screens. */
+function AdminOnly({ children }: { children: React.ReactNode }) {
+  const { isAdmin } = useAuth();
+  if (!isAdmin) return <Navigate to="/" replace />;
+  return <>{children}</>;
+}
+
 export default function App() {
   const { user, initialising } = useAuth();
 
@@ -40,11 +48,26 @@ export default function App() {
 
       <Route element={<ProtectedRoutes />}>
         <Route path="/" element={<DashboardPage />} />
-        <Route path="/employees" element={<EmployeesPage />} />
+        <Route
+          path="/employees"
+          element={
+            <AdminOnly>
+              <EmployeesPage />
+            </AdminOnly>
+          }
+        />
         <Route path="/attendance" element={<AttendancePage />} />
         <Route path="/advances" element={<AdvancesPage />} />
         <Route path="/advances/:employeeId" element={<AdvanceDetailPage />} />
         <Route path="/salary" element={<SalaryPage />} />
+        <Route
+          path="/settings"
+          element={
+            <AdminOnly>
+              <SettingsPage />
+            </AdminOnly>
+          }
+        />
       </Route>
 
       <Route path="*" element={<NotFoundPage />} />

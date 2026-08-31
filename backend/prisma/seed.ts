@@ -11,17 +11,17 @@ dotenv.config();
 
 const prisma = new PrismaClient();
 
-const ADMIN_USERNAME = process.env.SEED_ADMIN_USERNAME ?? 'admin';
-const ADMIN_PASSWORD = process.env.SEED_ADMIN_PASSWORD ?? 'admin123';
+const ADMIN_USERNAME = process.env.SEED_ADMIN_USERNAME ?? 'rraj';
+const ADMIN_PASSWORD = process.env.SEED_ADMIN_PASSWORD ?? '246405';
 const ADMIN_NAME = process.env.SEED_ADMIN_NAME ?? 'Administrator';
 const SEED_DEMO = (process.env.SEED_DEMO ?? 'true').toLowerCase() !== 'false';
 
 const DEMO_EMPLOYEES = [
-  { code: 'EMP0001', name: 'Ramesh Patel', role: 'Supervisor', contactNo: '9876543210', hourlyRate: 180, bankName: 'HDFC Bank', ifscCode: 'HDFC0001234', accountNumber: '50100123456789' },
-  { code: 'EMP0002', name: 'Suresh Kumar', role: 'Worker', contactNo: '9876543211', hourlyRate: 120, bankName: 'SBI', ifscCode: 'SBIN0004567', accountNumber: '30987654321' },
-  { code: 'EMP0003', name: 'Anita Sharma', role: 'Operator', contactNo: '9876543212', hourlyRate: 140, bankName: 'ICICI Bank', ifscCode: 'ICIC0007890', accountNumber: '004301567890' },
-  { code: 'EMP0004', name: 'Mahesh Joshi', role: 'Worker', contactNo: '9876543213', hourlyRate: 110, bankName: 'Axis Bank', ifscCode: 'UTIB0002345', accountNumber: '918010012345678' },
-  { code: 'EMP0005', name: 'Priya Desai', role: 'Accountant', contactNo: '9876543214', hourlyRate: 200, bankName: 'Kotak Bank', ifscCode: 'KKBK0006789', accountNumber: '7412589630' },
+  { seq: 1, name: 'Ramesh Patel', role: 'Supervisor', contactNo: '9876543210', hourlyRate: 180, bankName: 'HDFC Bank', ifscCode: 'HDFC0001234', accountNumber: '50100123456789' },
+  { seq: 2, name: 'Suresh Kumar', role: 'Worker', contactNo: '9876543211', hourlyRate: 120, bankName: 'SBI', ifscCode: 'SBIN0004567', accountNumber: '30987654321' },
+  { seq: 3, name: 'Anita Sharma', role: 'Operator', contactNo: '9876543212', hourlyRate: 140, bankName: 'ICICI Bank', ifscCode: 'ICIC0007890', accountNumber: '004301567890' },
+  { seq: 4, name: 'Mahesh Joshi', role: 'Worker', contactNo: '9876543213', hourlyRate: 110, bankName: 'Axis Bank', ifscCode: 'UTIB0002345', accountNumber: '918010012345678' },
+  { seq: 5, name: 'Priya Desai', role: 'Accountant', contactNo: '9876543214', hourlyRate: 200, bankName: 'Kotak Bank', ifscCode: 'KKBK0006789', accountNumber: '7412589630' },
 ];
 
 function round2(value: number): number {
@@ -32,7 +32,7 @@ async function main() {
   const passwordHash = await bcrypt.hash(ADMIN_PASSWORD, 10);
   const admin = await prisma.user.upsert({
     where: { username: ADMIN_USERNAME },
-    update: { name: ADMIN_NAME },
+    update: { name: ADMIN_NAME, role: 'ADMIN' },
     create: { username: ADMIN_USERNAME, passwordHash, name: ADMIN_NAME, role: 'ADMIN' },
   });
   console.log(`Admin ready: ${admin.username} (password: ${ADMIN_PASSWORD})`);
@@ -42,21 +42,44 @@ async function main() {
     return;
   }
 
+  // Employees have no business key any more, so re-runs match on the contact
+  // number — unique per demo person — instead of upserting on a code.
   const employees = [];
-  for (const demo of DEMO_EMPLOYEES) {
+  for (const { seq, ...demo } of DEMO_EMPLOYEES) {
+    const existing = await prisma.employee.findFirst({ where: { contactNo: demo.contactNo } });
     employees.push(
-      await prisma.employee.upsert({
-        where: { code: demo.code },
-        update: {},
-        create: {
-          ...demo,
-          joiningDate: new Date(Date.UTC(2023, 3, 1)),
-          status: 'ACTIVE',
-        },
-      }),
+      existing ??
+        (await prisma.employee.create({
+          data: {
+            ...demo,
+            joiningDate: new Date(Date.UTC(2023, 3, 1)),
+            dateOfBirth: new Date(Date.UTC(1995, 5, 15)),
+            status: 'Y',
+          },
+        })),
     );
+    void seq;
   }
   console.log(`Employees ready: ${employees.length}`);
+
+  // Give every demo employee a login of their own: emp<n> / employee123.
+  const employeePassword = process.env.SEED_EMPLOYEE_PASSWORD ?? 'employee123';
+  const employeeHash = await bcrypt.hash(employeePassword, 10);
+  for (const [index, employee] of employees.entries()) {
+    const username = `emp${index + 1}`;
+    await prisma.user.upsert({
+      where: { username },
+      update: { name: employee.name, role: 'EMPLOYEE', employeeId: employee.id },
+      create: {
+        username,
+        passwordHash: employeeHash,
+        name: employee.name,
+        role: 'EMPLOYEE',
+        employeeId: employee.id,
+      },
+    });
+  }
+  console.log(`Employee logins ready: emp1…emp${employees.length} (password: ${employeePassword})`);
 
   // Attendance for the current month up to today, weekdays only.
   const now = new Date();
@@ -87,19 +110,24 @@ async function main() {
   console.log(`Attendance rows ready: ${attendanceCount}`);
 
   const demoAdvances = [
-    { code: 'ADV0001', employee: employees[0], amount: 5000, type: 'CASH', note: 'Festival advance', day: 5 },
-    { code: 'ADV0002', employee: employees[1], amount: 3000, type: 'ONLINE', note: 'Medical', day: 8 },
-    { code: 'ADV0003', employee: employees[2], amount: 2500, type: 'CASH', note: 'Personal', day: 12 },
+    { employee: employees[0], amount: 5000, type: 'CASH', note: 'Festival advance', day: 5 },
+    { employee: employees[1], amount: 3000, type: 'ONLINE', note: 'Medical', day: 8 },
+    { employee: employees[2], amount: 2500, type: 'CASH', note: 'Personal', day: 12 },
   ];
   for (const advance of demoAdvances) {
     const day = Math.min(advance.day, lastDay);
-    await prisma.advance.upsert({
-      where: { code: advance.code },
-      update: {},
-      create: {
-        code: advance.code,
+    const dateTime = new Date(Date.UTC(year, month, day));
+    // Advances have no voucher number now, so a re-run matches on the employee
+    // and the exact timestamp rather than upserting on a code.
+    const existing = await prisma.advance.findFirst({
+      where: { employeeId: advance.employee.id, dateTime },
+    });
+    if (existing) continue;
+
+    await prisma.advance.create({
+      data: {
         employeeId: advance.employee.id,
-        dateTime: new Date(Date.UTC(year, month, day)),
+        dateTime,
         amount: advance.amount,
         note: advance.note,
         type: advance.type,

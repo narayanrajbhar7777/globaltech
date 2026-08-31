@@ -50,7 +50,7 @@ export function DateRangeFilter({ value, onChange, className }: DateRangeFilterP
 
   return (
     <div className={className}>
-      <div className="flex flex-wrap items-end gap-3">
+      <div className="grid grid-cols-2 items-end gap-3 sm:flex sm:flex-wrap">
         <div className="space-y-1.5">
           <Label htmlFor="range-from" className="text-xs text-muted-foreground">
             From
@@ -63,7 +63,7 @@ export function DateRangeFilter({ value, onChange, className }: DateRangeFilterP
               value={value.from}
               max={value.to}
               onChange={(event) => onChange({ ...value, from: event.target.value })}
-              className="w-[10.5rem] pl-8"
+              className="w-full pl-8 sm:w-[10.5rem]"
             />
           </div>
         </div>
@@ -80,17 +80,18 @@ export function DateRangeFilter({ value, onChange, className }: DateRangeFilterP
               value={value.to}
               min={value.from}
               onChange={(event) => onChange({ ...value, to: event.target.value })}
-              className="w-[10.5rem] pl-8"
+              className="w-full pl-8 sm:w-[10.5rem]"
             />
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
+        <div className="col-span-2 flex flex-wrap gap-1.5">
           {PRESETS.map((preset) => (
             <Button
               key={preset.label}
               size="sm"
               variant={activePreset?.label === preset.label ? 'default' : 'outline'}
+              className="flex-1 sm:flex-none"
               onClick={() => onChange(preset.build())}
             >
               {preset.label}

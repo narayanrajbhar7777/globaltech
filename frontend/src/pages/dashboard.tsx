@@ -1,29 +1,37 @@
-import { ArrowUpRight, CalendarCheck, Clock, HandCoins, Users, Wallet } from 'lucide-react';
+import { ArrowUpRight, CalendarCheck, HandCoins, Users, Wallet } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BarChart } from '@/components/bar-chart';
-import { DateRangeFilter, monthRangeOf, type DateRange } from '@/components/date-range-filter';
+import { BarChart, HorizontalBarChart } from '@/components/bar-chart';
+import { ChartSettingsDialog } from '@/components/chart-settings-dialog';
 import { PageHeader } from '@/components/page-header';
+import {
+  PeriodPicker,
+  currentPeriod,
+  periodLabel,
+  type Period,
+} from '@/components/period-picker';
 import { SegmentedControl } from '@/components/segmented-control';
 import { StatCard } from '@/components/stat-card';
-import { EmptyState, ErrorState } from '@/components/states';
-import { Badge } from '@/components/ui/badge';
+import { ErrorState } from '@/components/states';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useApiQuery } from '@/hooks/use-api-query';
+import { useChartColors } from '@/hooks/use-chart-colors';
+import { useIsMobile } from '@/hooks/use-media-query';
 import { api } from '@/lib/api';
-import { formatDate, formatHours, formatMoney, formatMoneyCompact } from '@/lib/format';
-import type { DashboardResponse } from '@/types';
+import { formatHours, formatMoney, formatMoneyCompact } from '@/lib/format';
+import type { AdvanceChartGroupBy, AdvanceChartResponse, DashboardResponse } from '@/types';
 
-type StatusFilter = 'ACTIVE' | 'INACTIVE' | 'ALL';
+/** Y = active, N = inactive, ALL = both. */
+type StatusFilter = 'Y' | 'N' | 'ALL';
+
+const ADVANCE_GROUPINGS: { value: AdvanceChartGroupBy; label: string }[] = [
+  { value: 'day', label: 'Day' },
+  { value: 'month', label: 'Month' },
+  { value: 'year', label: 'Year' },
+  { value: 'employee', label: 'Employee' },
+];
 
 function ChartCard({
   title,
@@ -40,7 +48,7 @@ function ChartCard({
 }) {
   return (
     <Card>
-      <CardHeader className="flex-row items-start justify-between space-y-0 pb-4">
+      <CardHeader className="flex-col items-start gap-3 space-y-0 pb-4 sm:flex-row sm:items-start sm:justify-between">
         <div>
           <CardTitle className="text-base">{title}</CardTitle>
           <CardDescription>{description}</CardDescription>
@@ -63,182 +71,212 @@ function ChartCard({
 }
 
 export default function DashboardPage() {
-  const [range, setRange] = useState<DateRange>(() => monthRangeOf());
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ACTIVE');
-  /** Drives the two Jan–Dec charts, independent of the date range above. */
-  const [chartYear, setChartYear] = useState(() => new Date().getFullYear());
+  const isMobile = useIsMobile();
+  const { colors, setColor, reset: resetColors } = useChartColors();
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('Y');
+  /** Each card owns its period — the page has no shared date filter. */
+  const [attendancePeriod, setAttendancePeriod] = useState<Period>(() => currentPeriod('day'));
+  const [salaryPeriod, setSalaryPeriod] = useState<Period>(() => currentPeriod());
+  const [advanceGroupBy, setAdvanceGroupBy] = useState<AdvanceChartGroupBy>('month');
+  const [advancePeriod, setAdvancePeriod] = useState<Period>(() => currentPeriod());
 
   const { data, loading, error, refetch } = useApiQuery<DashboardResponse>(
     (signal) =>
       api.get<DashboardResponse>(
         '/dashboard/summary',
-        { from: range.from, to: range.to, chartYear },
+        {
+          attendanceScope: attendancePeriod.scope,
+          attendanceDay: attendancePeriod.day,
+          attendanceMonth: attendancePeriod.month,
+          attendanceYear: attendancePeriod.year,
+          salaryScope: salaryPeriod.scope,
+          salaryMonth: salaryPeriod.month,
+          salaryYear: salaryPeriod.year,
+        },
         signal,
       ),
-    [range.from, range.to, chartYear],
+    [
+      attendancePeriod.scope,
+      attendancePeriod.day,
+      attendancePeriod.month,
+      attendancePeriod.year,
+      salaryPeriod.scope,
+      salaryPeriod.month,
+      salaryPeriod.year,
+    ],
   );
 
-  const currentYear = new Date().getFullYear();
-  const yearOptions = Array.from({ length: 6 }, (_, index) => currentYear + 1 - index);
-
-  const yearPicker = (
-    <Select value={String(chartYear)} onValueChange={(value) => setChartYear(Number(value))}>
-      <SelectTrigger className="h-8 w-[5.5rem]">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        {yearOptions.map((year) => (
-          <SelectItem key={year} value={String(year)}>
-            {year}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+  const {
+    data: advanceChart,
+    loading: advanceChartLoading,
+    error: advanceChartError,
+    refetch: refetchAdvanceChart,
+  } = useApiQuery<AdvanceChartResponse>(
+    (signal) =>
+      api.get<AdvanceChartResponse>(
+        '/dashboard/advance-chart',
+        {
+          groupBy: advanceGroupBy,
+          scope: advancePeriod.scope,
+          day: advancePeriod.day,
+          month: advancePeriod.month,
+          year: advancePeriod.year,
+        },
+        signal,
+      ),
+    [
+      advanceGroupBy,
+      advancePeriod.scope,
+      advancePeriod.day,
+      advancePeriod.month,
+      advancePeriod.year,
+    ],
   );
 
   const employees = data?.employees;
   const employeeCount =
-    statusFilter === 'ACTIVE'
+    statusFilter === 'Y'
       ? (employees?.active ?? 0)
-      : statusFilter === 'INACTIVE'
+      : statusFilter === 'N'
         ? (employees?.inactive ?? 0)
         : (employees?.total ?? 0);
 
-  const statusLabel =
-    statusFilter === 'ACTIVE' ? 'Active' : statusFilter === 'INACTIVE' ? 'Inactive' : 'All';
+  const statusLabel = statusFilter === 'Y' ? 'Active' : statusFilter === 'N' ? 'Inactive' : 'All';
 
-  const granularityNote =
-    data?.range.granularity === 'day' ? 'One bar per day' : 'One bar per month';
+  const attendanceLabel = periodLabel(attendancePeriod);
+  const salaryLabel = periodLabel(salaryPeriod);
+  // A single day is charted in the context of its month, so the chart's own
+  // title has to name the month rather than the day.
+  const attendanceChartLabel =
+    attendancePeriod.scope === 'day'
+      ? periodLabel({ ...attendancePeriod, scope: 'month' })
+      : attendanceLabel;
+
+  // Day charts need a single month; Jan–Dec and all-years charts pick their own.
+  // The employee breakdown is free to narrow all the way down to one date.
+  const advancePickerMode =
+    advanceGroupBy === 'day' ? 'month' : advanceGroupBy === 'month' ? 'year' : 'day-month-year';
+  const advanceChartCaption =
+    advanceGroupBy === 'year'
+      ? 'Every year on record'
+      : advanceGroupBy === 'month'
+        ? `January to December ${advancePeriod.year}`
+        : `${periodLabel(advancePeriod)} · ${advanceGroupBy === 'day' ? 'one bar per date' : 'one bar per employee'}`;
 
   return (
     <div className="mx-auto flex h-full w-full max-w-7xl flex-col">
       <PageHeader
-        title="Dashboard"
-        description={
-          data ? `${formatDate(data.range.from)} — ${formatDate(data.range.to)}` : 'Loading period…'
+        className="mb-3"
+        actions={
+          <ChartSettingsDialog colors={colors} onChange={setColor} onReset={resetColors} />
         }
       />
 
-      <Card className="mb-4 shrink-0">
-        <CardContent className="flex flex-col gap-4 p-4 xl:flex-row xl:items-end xl:justify-between">
-          <DateRangeFilter value={range} onChange={setRange} />
-          <div className="space-y-1.5">
-            <p className="text-xs text-muted-foreground">Employee status</p>
-            <SegmentedControl<StatusFilter>
-              label="Filter employees by status"
-              value={statusFilter}
-              onChange={setStatusFilter}
-              options={[
-                { value: 'ACTIVE', label: 'Active', badge: employees?.active },
-                { value: 'INACTIVE', label: 'Inactive', badge: employees?.inactive },
-                { value: 'ALL', label: 'All', badge: employees?.total },
-              ]}
-            />
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Only this region scrolls — the header and filters stay put. */}
+      {/* Only this region scrolls — the app header stays put. */}
       <div className="min-h-0 flex-1 overflow-y-auto scrollbar-thin pb-1 pr-1">
-      {error ? (
-        <Card>
-          <ErrorState message={error} onRetry={refetch} />
-        </Card>
-      ) : (
-        <>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard
-              label={`${statusLabel} employees`}
-              value={String(employeeCount)}
-              hint={`${employees?.active ?? 0} active · ${employees?.inactive ?? 0} inactive`}
-              icon={Users}
-              loading={loading}
-            />
-            <StatCard
-              label="Present in period"
-              value={String(data?.attendance.presentInRange ?? 0)}
-              hint={`${data?.attendance.presentToday ?? 0} present today · ${formatHours(data?.attendance.totalHours)}`}
-              icon={CalendarCheck}
-              tone="success"
-              loading={loading}
-            />
-            <StatCard
-              label="Advances"
-              value={formatMoney(data?.advances.total)}
-              hint={`${data?.advances.count ?? 0} entries · cash ${formatMoney(data?.advances.cashTotal)}`}
-              icon={HandCoins}
-              tone="warning"
-              loading={loading}
-            />
-            <StatCard
-              label="Salary paid"
-              value={formatMoney(data?.salary.paidAmount)}
-              hint={`${formatMoney(data?.salary.pendingAmount)} pending · ${data?.salary.generatedCount ?? 0} payslips`}
-              icon={Wallet}
-              loading={loading}
-            />
-          </div>
+        {error ? (
+          <Card>
+            <ErrorState message={error} onRetry={refetch} />
+          </Card>
+        ) : (
+          <>
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <StatCard
+                label={`${statusLabel} employees`}
+                value={String(employeeCount)}
+                hint={`${employees?.active ?? 0} active · ${employees?.inactive ?? 0} inactive`}
+                icon={Users}
+                loading={loading}
+                footer={
+                  <SegmentedControl<StatusFilter>
+                    label="Filter employees by status"
+                    value={statusFilter}
+                    onChange={setStatusFilter}
+                    className="w-full"
+                    options={[
+                      { value: 'Y', label: 'Active' },
+                      { value: 'N', label: 'Inactive' },
+                      { value: 'ALL', label: 'All' },
+                    ]}
+                  />
+                }
+              />
+              <StatCard
+                label={`Present · ${attendanceLabel}`}
+                value={String(data?.attendance.presentInRange ?? 0)}
+                hint={`${formatHours(data?.attendance.totalHours)} · ${data?.attendance.entries ?? 0} entries`}
+                icon={CalendarCheck}
+                tone="success"
+                loading={loading}
+                footer={
+                  <PeriodPicker
+                    label="Attendance period"
+                    mode="day-month-year"
+                    value={attendancePeriod}
+                    onChange={setAttendancePeriod}
+                  />
+                }
+              />
+              <StatCard
+                label="Advances · all time"
+                value={formatMoney(data?.advances.total)}
+                hint={`${data?.advances.count ?? 0} entries · cash ${formatMoney(data?.advances.cashTotal)}`}
+                icon={HandCoins}
+                tone="warning"
+                loading={loading}
+              />
+              <StatCard
+                label={`Salary paid · ${salaryLabel}`}
+                value={formatMoney(data?.salary.paidAmount)}
+                hint={`${formatMoney(data?.salary.pendingAmount)} pending · ${data?.salary.generatedCount ?? 0} payslips`}
+                icon={Wallet}
+                loading={loading}
+                footer={
+                  <PeriodPicker
+                    label="Salary period"
+                    value={salaryPeriod}
+                    onChange={setSalaryPeriod}
+                  />
+                }
+              />
+            </div>
 
-          <div className="mt-4 grid gap-4 lg:grid-cols-2">
-            <ChartCard
-              title={`Net salary by month — ${chartYear}`}
-              description="January to December, net payroll of generated payslips."
-              loading={loading}
-              action={
-                <div className="flex items-center gap-1">
-                  {yearPicker}
+            <div className="mt-4 grid gap-4 lg:grid-cols-2">
+              <ChartCard
+                title={`Net salary by month — ${salaryPeriod.year}`}
+                description="January to December, net payroll of generated payslips."
+                loading={loading}
+                action={
                   <Button asChild variant="ghost" size="sm">
                     <Link to="/salary">
+                      Salary
                       <ArrowUpRight className="h-4 w-4" />
                     </Link>
                   </Button>
-                </div>
-              }
-            >
-              <BarChart
-                data={(data?.salary.series ?? []).map((point) => ({
-                  key: `${point.year}-${point.month}`,
-                  label: point.label,
-                  value: point.netAmount,
-                  detail: `paid ${formatMoney(point.paidAmount)}`,
-                }))}
-                format={formatMoneyCompact}
-                emptyMessage={`No salary generated in ${chartYear}.`}
-              />
-            </ChartCard>
+                }
+              >
+                <BarChart
+                  data={(data?.salary.series ?? []).map((point) => ({
+                    key: `${point.year}-${point.month}`,
+                    label: point.label,
+                    value: point.netAmount,
+                    detail: `paid ${formatMoney(point.paidAmount)}`,
+                  }))}
+                  format={formatMoneyCompact}
+                  height={isMobile ? 150 : 180}
+                  labelEvery={isMobile ? 3 : 1}
+                  color={colors.salary}
+                  emptyMessage={`No salary generated in ${salaryPeriod.year}.`}
+                />
+              </ChartCard>
 
-            <ChartCard
-              title={`Advances by month — ${chartYear}`}
-              description="January to December, cash and online advances paid."
-              loading={loading}
-              action={
-                <div className="flex items-center gap-1">
-                  {yearPicker}
-                  <Button asChild variant="ghost" size="sm">
-                    <Link to="/advances">
-                      <ArrowUpRight className="h-4 w-4" />
-                    </Link>
-                  </Button>
-                </div>
-              }
-            >
-              <BarChart
-                data={(data?.advances.series ?? []).map((point) => ({
-                  key: `${point.year}-${point.month}`,
-                  label: point.label,
-                  value: point.total,
-                }))}
-                format={formatMoneyCompact}
-                emptyMessage={`No advances in ${chartYear}.`}
-              />
-            </ChartCard>
-          </div>
-
-          <div className="mt-4 grid gap-4 lg:grid-cols-5">
-            <div className="lg:col-span-3">
               <ChartCard
-                title="Employees present"
-                description={`${granularityNote} across the selected period.`}
+                title={`Employees present — ${attendanceChartLabel}`}
+                description={
+                  attendancePeriod.scope === 'year'
+                    ? 'One bar per month.'
+                    : 'One bar per day of the month.'
+                }
                 loading={loading}
                 action={
                   <Button asChild variant="ghost" size="sm">
@@ -257,81 +295,84 @@ export default function DashboardPage() {
                     detail: formatHours(point.hours),
                   }))}
                   format={(value) => String(value)}
+                  height={isMobile ? 150 : 180}
+                  color={colors.attendance}
                   emptyMessage="No attendance recorded in this period."
                 />
               </ChartCard>
             </div>
 
-            <Card className="lg:col-span-2">
-              <CardHeader className="flex-row items-start justify-between space-y-0">
-                <div>
-                  <CardTitle className="text-base">Recent advances</CardTitle>
-                  <CardDescription>Latest payments, newest first.</CardDescription>
-                </div>
-              </CardHeader>
-              <CardContent className="pt-0">
-                {loading || !data ? (
-                  <div className="space-y-3">
-                    {Array.from({ length: 4 }).map((_, index) => (
-                      <Skeleton key={index} className="h-12 w-full" />
-                    ))}
-                  </div>
-                ) : data.advances.recent.length === 0 ? (
-                  <EmptyState title="No advances recorded" description="Advances you add will show here." />
-                ) : (
-                  <ul className="divide-y">
-                    {data.advances.recent.map((advance) => (
-                      <li key={advance.id} className="flex items-center justify-between gap-3 py-2.5">
-                        <div className="min-w-0">
-                          <Link
-                            to={`/advances/${advance.employeeId}`}
-                            className="truncate text-sm font-medium underline-offset-4 hover:underline"
-                          >
-                            {advance.employee.name}
-                          </Link>
-                          <p className="truncate text-xs text-muted-foreground">
-                            {advance.employee.code} · {formatDate(advance.dateTime)}
-                          </p>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-2">
-                          <Badge variant={advance.type === 'CASH' ? 'secondary' : 'default'}>
-                            {advance.type}
-                          </Badge>
-                          <span className="text-sm font-semibold">{formatMoney(advance.amount)}</span>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </CardContent>
-            </Card>
-          </div>
-
-          <div className="mt-4 grid gap-4 sm:grid-cols-3">
-            <StatCard
-              label="Hours logged"
-              value={formatHours(data?.attendance.totalHours)}
-              hint={`${data?.attendance.entries ?? 0} attendance entries`}
-              icon={Clock}
-              loading={loading}
-            />
-            <StatCard
-              label="Gross payroll"
-              value={formatMoney(data?.salary.grossAmount)}
-              hint="Before advance deductions"
-              icon={Wallet}
-              loading={loading}
-            />
-            <StatCard
-              label="Online advances"
-              value={formatMoney(data?.advances.onlineTotal)}
-              hint={`Cash ${formatMoney(data?.advances.cashTotal)}`}
-              icon={HandCoins}
-              loading={loading}
-            />
-          </div>
-        </>
-      )}
+            <div className="mt-4">
+                <Card>
+                  <CardHeader className="flex-col items-start gap-3 space-y-0 pb-4">
+                    <div className="flex w-full flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
+                      <div>
+                        <CardTitle className="text-base">Advance amounts</CardTitle>
+                        <CardDescription>
+                          {advanceChartCaption}
+                          {advanceChart ? ` · ${formatMoney(advanceChart.total)} total` : ''}
+                        </CardDescription>
+                      </div>
+                      <Button asChild variant="ghost" size="sm" className="shrink-0">
+                        <Link to="/advances">
+                          Advances
+                          <ArrowUpRight className="h-4 w-4" />
+                        </Link>
+                      </Button>
+                    </div>
+                    <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <SegmentedControl<AdvanceChartGroupBy>
+                        label="Group advances by"
+                        value={advanceGroupBy}
+                        onChange={setAdvanceGroupBy}
+                        options={ADVANCE_GROUPINGS}
+                      />
+                      {advanceGroupBy !== 'year' && (
+                        <PeriodPicker
+                          label="Advance chart period"
+                          mode={advancePickerMode}
+                          value={advancePeriod}
+                          onChange={setAdvancePeriod}
+                        />
+                      )}
+                    </div>
+                  </CardHeader>
+                  <CardContent>
+                    {advanceChartError ? (
+                      <ErrorState message={advanceChartError} onRetry={refetchAdvanceChart} />
+                    ) : advanceChartLoading ? (
+                      <div className="flex h-[180px] items-end gap-1">
+                        {Array.from({ length: 12 }).map((_, index) => (
+                          <Skeleton
+                            key={index}
+                            className="flex-1"
+                            style={{ height: `${25 + ((index * 23) % 70)}%` }}
+                          />
+                        ))}
+                      </div>
+                    ) : advanceGroupBy === 'employee' ? (
+                      <HorizontalBarChart
+                        data={advanceChart?.series ?? []}
+                        format={formatMoney}
+                        height={isMobile ? 180 : 200}
+                        color={colors.advances}
+                        emptyMessage="No advances in this period."
+                      />
+                    ) : (
+                      <BarChart
+                        data={advanceChart?.series ?? []}
+                        format={formatMoneyCompact}
+                        height={isMobile ? 150 : 180}
+                        labelEvery={isMobile && advanceGroupBy === 'day' ? 5 : undefined}
+                        color={colors.advances}
+                        emptyMessage="No advances in this period."
+                      />
+                    )}
+                  </CardContent>
+                </Card>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

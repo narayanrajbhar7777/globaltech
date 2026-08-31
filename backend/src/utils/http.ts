@@ -29,6 +29,18 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Route params arrive as strings; every id in this schema is an integer.
+ * Rejects anything non-numeric with a 400 rather than letting Prisma throw.
+ */
+export function parseId(value: string | undefined, label = 'id'): number {
+  const id = Number(value);
+  if (!Number.isInteger(id) || id <= 0) {
+    throw ApiError.badRequest(`Invalid ${label} "${value ?? ''}" — expected a positive integer`);
+  }
+  return id;
+}
+
 /** Wraps an async handler so rejected promises reach the error middleware. */
 export function asyncHandler(handler: RequestHandler): RequestHandler {
   return (req: Request, res: Response, next: NextFunction) => {

@@ -29,10 +29,22 @@ router.post(
     const valid = await bcrypt.compare(password, user.passwordHash);
     if (!valid) throw ApiError.unauthorized('Invalid username or password');
 
-    const payload = { sub: user.id, username: user.username, name: user.name, role: user.role };
+    const payload = {
+      sub: user.id,
+      username: user.username,
+      name: user.name,
+      role: user.role,
+      employeeId: user.employeeId,
+    };
     res.json({
       token: signToken(payload),
-      user: { id: user.id, username: user.username, name: user.name, role: user.role },
+      user: {
+        id: user.id,
+        username: user.username,
+        name: user.name,
+        role: user.role,
+        employeeId: user.employeeId,
+      },
     });
   }),
 );
@@ -48,7 +60,15 @@ router.get(
     }
     const user = await prisma.user.findUnique({
       where: { id: req.user.sub },
-      select: { id: true, username: true, name: true, role: true, createdAt: true },
+      select: {
+        id: true,
+        username: true,
+        name: true,
+        role: true,
+        employeeId: true,
+        createdAt: true,
+        employee: { select: { id: true, name: true, status: true } },
+      },
     });
     if (!user) throw ApiError.unauthorized('Account no longer exists');
     res.json({ user });

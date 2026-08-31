@@ -1,8 +1,9 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
+import { requireAdmin, scopedEmployeeId } from '../middleware/auth';
 import { monthRange, round2 } from '../utils/datetime';
-import { ApiError, asyncHandler } from '../utils/http';
+import { ApiError, asyncHandler, parseId } from '../utils/http';
 
 const router = Router();
 
@@ -20,7 +21,7 @@ const generateSchema = z.object({
   items: z
     .array(
       z.object({
-        employeeId: z.string().trim().min(1),
+        employeeId: z.coerce.number().int().positive(),
         deductAdvance: z.boolean().default(true),
         rate: z.coerce.number().min(0).optional(),
       }),
@@ -33,8 +34,7 @@ const generateSchema = z.object({
 const statusSchema = z.object({ status: z.enum(STATUSES) });
 
 interface SummaryRow {
-  employeeId: string;
-  code: string;
+  employeeId: number;
   name: string;
   role: string | null;
   status: string;
@@ -44,7 +44,7 @@ interface SummaryRow {
   grossAmount: number;
   advanceAmount: number;
   netAmount: number;
-  salaryId: string | null;
+  salaryId: number | null;
   salaryStatus: string | null;
   deductAdvance: boolean;
   generated: boolean;
@@ -54,34 +54,41 @@ interface SummaryRow {
  * Recomputes the month from source data (attendance + advances) for every
  * employee, merging in any salary row that was already generated.
  */
-async function buildSummary(month: number, year: number): Promise<SummaryRow[]> {
+async function buildSummary(
+  month: number,
+  year: number,
+  onlyEmployeeId: number | null = null,
+): Promise<SummaryRow[]> {
   const { start, end } = monthRange(month, year);
+  const scope = onlyEmployeeId ? { employeeId: onlyEmployeeId } : {};
 
   const [employees, attendances, advanceTotals, salaries] = await Promise.all([
     prisma.employee.findMany({
-      where: {
-        OR: [
-          { status: 'ACTIVE' },
-          { attendances: { some: { date: { gte: start, lt: end } } } },
-          { salaries: { some: { month, year } } },
-        ],
-      },
-      orderBy: { code: 'asc' },
-      select: { id: true, code: true, name: true, role: true, status: true, hourlyRate: true },
+      where: onlyEmployeeId
+        ? { id: onlyEmployeeId }
+        : {
+            OR: [
+              { status: 'Y' },
+              { attendances: { some: { date: { gte: start, lt: end } } } },
+              { salaries: { some: { month, year } } },
+            ],
+          },
+      orderBy: { name: 'asc' },
+      select: { id: true, name: true, role: true, status: true, hourlyRate: true },
     }),
     prisma.attendance.findMany({
-      where: { date: { gte: start, lt: end } },
+      where: { date: { gte: start, lt: end }, ...scope },
       select: { employeeId: true, totalWorkingHours: true },
     }),
     prisma.advance.groupBy({
       by: ['employeeId'],
-      where: { dateTime: { gte: start, lt: end } },
+      where: { dateTime: { gte: start, lt: end }, ...scope },
       _sum: { amount: true },
     }),
-    prisma.salary.findMany({ where: { month, year } }),
+    prisma.salary.findMany({ where: { month, year, ...scope } }),
   ]);
 
-  const hoursByEmployee = new Map<string, { hours: number; days: number }>();
+  const hoursByEmployee = new Map<number, { hours: number; days: number }>();
   for (const attendance of attendances) {
     const entry = hoursByEmployee.get(attendance.employeeId) ?? { hours: 0, days: 0 };
     entry.hours += attendance.totalWorkingHours;
@@ -110,7 +117,6 @@ async function buildSummary(month: number, year: number): Promise<SummaryRow[]> 
 
     return {
       employeeId: employee.id,
-      code: employee.code,
       name: employee.name,
       role: employee.role,
       status: employee.status,
@@ -143,7 +149,7 @@ router.get(
   '/summary',
   asyncHandler(async (req, res) => {
     const { month, year } = monthQuerySchema.parse(req.query);
-    const rows = await buildSummary(month, year);
+    const rows = await buildSummary(month, year, scopedEmployeeId(req));
     res.json({ month, year, rows, totals: totalsOf(rows) });
   }),
 );
@@ -157,19 +163,20 @@ router.get(
         month: z.coerce.number().int().min(1).max(12).optional(),
         year: z.coerce.number().int().min(1970).max(9999).optional(),
         status: z.enum(STATUSES).optional(),
-        employeeId: z.string().trim().optional(),
+        employeeId: z.coerce.number().int().positive().optional(),
       })
       .parse(req.query);
 
+    const ownId = scopedEmployeeId(req);
     const salaries = await prisma.salary.findMany({
       where: {
         month: query.month,
         year: query.year,
         status: query.status,
-        employeeId: query.employeeId || undefined,
+        employeeId: ownId ?? query.employeeId,
       },
-      orderBy: [{ year: 'desc' }, { month: 'desc' }, { employee: { code: 'asc' } }],
-      include: { employee: { select: { id: true, code: true, name: true, status: true } } },
+      orderBy: [{ year: 'desc' }, { month: 'desc' }, { employee: { name: 'asc' } }],
+      include: { employee: { select: { id: true, name: true, status: true } } },
     });
     res.json(salaries);
   }),
@@ -182,6 +189,7 @@ router.get(
  */
 router.post(
   '/generate',
+  requireAdmin,
   asyncHandler(async (req, res) => {
     const { month, year, items, overwritePaid } = generateSchema.parse(req.body);
 
@@ -206,9 +214,9 @@ router.post(
       });
     }
 
-    const skipped: { employeeId: string; name: string; reason: string }[] = [];
+    const skipped: { employeeId: number; name: string; reason: string }[] = [];
     const writes: {
-      employeeId: string;
+      employeeId: number;
       rate: number;
       workingHours: number;
       grossAmount: number;
@@ -268,12 +276,13 @@ router.post(
 /** PUT /api/salary/:id/status */
 router.put(
   '/:id/status',
+  requireAdmin,
   asyncHandler(async (req, res) => {
     const { status } = statusSchema.parse(req.body);
     const salary = await prisma.salary.update({
-      where: { id: req.params.id },
+      where: { id: parseId(req.params.id) },
       data: { status },
-      include: { employee: { select: { id: true, code: true, name: true } } },
+      include: { employee: { select: { id: true, name: true } } },
     });
     res.json(salary);
   }),
@@ -282,8 +291,9 @@ router.put(
 /** DELETE /api/salary/:id — paid rows require ?force=true. */
 router.delete(
   '/:id',
+  requireAdmin,
   asyncHandler(async (req, res) => {
-    const salary = await prisma.salary.findUnique({ where: { id: req.params.id } });
+    const salary = await prisma.salary.findUnique({ where: { id: parseId(req.params.id) } });
     if (!salary) throw ApiError.notFound('Salary record not found');
 
     const force = String(req.query.force ?? '').toLowerCase() === 'true';

@@ -46,6 +46,10 @@
     --sidebar-border: 214 32% 91%;
 
     --radius: 0.65rem;
+
+    /* Tells the browser to draw native widgets (date/time pickers, their popups
+       and scrollbars) in light colours. */
+    color-scheme: light;
   }
 
   .dark {
@@ -87,6 +91,10 @@
     --sidebar-foreground: 210 40% 96%;
     --sidebar-accent: 217 33% 16%;
     --sidebar-border: 217 33% 18%;
+
+    /* Without this the clock/calendar indicator is drawn near-black on our dark
+       inputs and disappears. Also themes the picker popup and scrollbars. */
+    color-scheme: dark;
   }
 
   * {
@@ -112,6 +120,41 @@
   }
   input[type='number'] {
     -moz-appearance: textfield;
+  }
+
+  /* Make the clock/calendar button obvious and easy to tap on a phone.
+     `color-scheme` above already gives it the right colour per theme. */
+  input[type='time']::-webkit-calendar-picker-indicator,
+  input[type='date']::-webkit-calendar-picker-indicator,
+  input[type='datetime-local']::-webkit-calendar-picker-indicator {
+    cursor: pointer;
+    opacity: 0.8;
+    padding: 2px;
+    border-radius: 3px;
+  }
+
+  input[type='time']:hover::-webkit-calendar-picker-indicator,
+  input[type='date']:hover::-webkit-calendar-picker-indicator,
+  input[type='datetime-local']:hover::-webkit-calendar-picker-indicator {
+    opacity: 1;
+    background-color: hsl(var(--accent));
+  }
+
+  /* Some mobile browsers ignore color-scheme for this control; force a light
+     glyph on our dark inputs as a fallback. */
+  @supports not (color-scheme: dark) {
+    .dark input[type='time']::-webkit-calendar-picker-indicator,
+    .dark input[type='date']::-webkit-calendar-picker-indicator,
+    .dark input[type='datetime-local']::-webkit-calendar-picker-indicator {
+      filter: invert(1) brightness(1.7);
+    }
+  }
+
+  /* Keep the typed value legible in dark mode when a field is empty. */
+  .dark input[type='time']::-webkit-datetime-edit,
+  .dark input[type='date']::-webkit-datetime-edit,
+  .dark input[type='datetime-local']::-webkit-datetime-edit {
+    color: hsl(var(--foreground));
   }
 }
 

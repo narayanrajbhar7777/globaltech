@@ -28,7 +28,9 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { RecordCard, RecordCardList } from '@/components/record-card';
 import { useApiQuery } from '@/hooks/use-api-query';
+import { useIsMobile } from '@/hooks/use-media-query';
 import { ApiError, api, fileUrl } from '@/lib/api';
 import { formatDateTime, formatMoney } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -36,7 +38,9 @@ import type { Advance, Employee } from '@/types';
 import { HandCoins, Wallet } from 'lucide-react';
 
 export default function AdvanceDetailPage() {
-  const { employeeId = '' } = useParams<{ employeeId: string }>();
+  const isMobile = useIsMobile();
+  const { employeeId: employeeIdParam = '' } = useParams<{ employeeId: string }>();
+  const employeeId = Number(employeeIdParam);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<Advance | null>(null);
   const [pendingDelete, setPendingDelete] = useState<Advance | null>(null);
@@ -45,13 +49,13 @@ export default function AdvanceDetailPage() {
   const employeeQuery = useApiQuery<Employee>(
     (signal) => api.get<Employee>(`/employees/${employeeId}`, undefined, signal),
     [employeeId],
-    { enabled: Boolean(employeeId) },
+    { enabled: Number.isInteger(employeeId) && employeeId > 0 },
   );
 
   const { data, loading, error, refetch } = useApiQuery<Advance[]>(
     (signal) => api.get<Advance[]>('/advances', { employeeId }, signal),
     [employeeId],
-    { enabled: Boolean(employeeId) },
+    { enabled: Number.isInteger(employeeId) && employeeId > 0 },
   );
 
   const advances = data ?? [];
@@ -89,7 +93,7 @@ export default function AdvanceDetailPage() {
         title={employee ? `${employee.name} — advances` : 'Advance report'}
         description={
           employee
-            ? `${employee.code}${employee.role ? ` · ${employee.role}` : ''} · ${employee.contactNo}`
+            ? `${employee.role ? `${employee.role} · ` : ''}${employee.contactNo}`
             : 'Every advance recorded for this employee.'
         }
         actions={
@@ -144,12 +148,69 @@ export default function AdvanceDetailPage() {
               </Button>
             }
           />
+        ) : isMobile ? (
+          <RecordCardList>
+            {advances.map((advance) => (
+              <RecordCard
+                key={advance.id}
+                title={formatDateTime(advance.dateTime)}
+                badge={
+                  <Badge variant={advance.type === 'CASH' ? 'secondary' : 'default'}>{advance.type}</Badge>
+                }
+                value={formatMoney(advance.amount)}
+                valueLabel="Amount"
+                fields={[
+                  { label: 'Note', value: advance.note ?? '—', wide: true },
+                  {
+                    label: 'Attachment',
+                    value: advance.attachmentPath ? (
+                      <a
+                        href={fileUrl(advance.attachmentPath) ?? '#'}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline"
+                      >
+                        <Paperclip className="h-3.5 w-3.5" />
+                        Open
+                      </a>
+                    ) : (
+                      '—'
+                    ),
+                    wide: true,
+                  },
+                ]}
+                actions={
+                  <>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setEditing(advance);
+                        setDialogOpen(true);
+                      }}
+                    >
+                      <Pencil className="h-4 w-4" />
+                      Edit
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-destructive hover:text-destructive"
+                      onClick={() => setPendingDelete(advance)}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                      Delete
+                    </Button>
+                  </>
+                }
+              />
+            ))}
+          </RecordCardList>
         ) : (
           <Table containerClassName="min-h-0 flex-1">
             <TableHeader className="sticky top-0 z-20 bg-card">
               <TableRow>
-                <TableHead className="w-[7rem]">Code</TableHead>
-                <TableHead className="text-right">Amount</TableHead>
+                <TableHead className="w-[9rem] text-right">Amount</TableHead>
                 <TableHead className="w-[6.5rem]">Type</TableHead>
                 <TableHead className="w-[13rem]">Date &amp; time</TableHead>
                 <TableHead>Note</TableHead>
@@ -160,7 +221,6 @@ export default function AdvanceDetailPage() {
             <TableBody>
               {advances.map((advance) => (
                 <TableRow key={advance.id}>
-                  <TableCell className="font-mono text-xs text-muted-foreground">{advance.code}</TableCell>
                   <TableCell className="text-right font-semibold tabular-nums">
                     {formatMoney(advance.amount)}
                   </TableCell>
@@ -219,9 +279,12 @@ export default function AdvanceDetailPage() {
             </TableBody>
             <TableFooter>
               <TableRow>
-                <TableCell>Total</TableCell>
+                {/* Amount leads the table now, so the total sits first and the
+                    label follows it rather than the other way round. */}
                 <TableCell className="text-right font-semibold">{formatMoney(total)}</TableCell>
-                <TableCell colSpan={5} />
+                <TableCell colSpan={5} className="text-muted-foreground">
+                  Total · {advances.length} {advances.length === 1 ? 'advance' : 'advances'}
+                </TableCell>
               </TableRow>
             </TableFooter>
           </Table>

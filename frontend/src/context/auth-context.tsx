@@ -6,6 +6,8 @@ interface AuthContextValue {
   user: AuthUser | null;
   /** True until the stored token has been validated against the API. */
   initialising: boolean;
+  /** Administrators manage everyone; employees only read their own records. */
+  isAdmin: boolean;
   login: (username: string, password: string) => Promise<void>;
   logout: () => void;
 }
@@ -65,7 +67,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ user, initialising, login, logout }),
+    () => ({ user, initialising, isAdmin: user?.role === 'ADMIN', login, logout }),
     [user, initialising, login, logout],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

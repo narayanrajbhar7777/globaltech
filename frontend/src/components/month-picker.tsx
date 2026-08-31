@@ -30,13 +30,19 @@ export function MonthPicker({ month, year, onChange, yearsBack = 4 }: MonthPicke
   }
 
   return (
-    <div className="flex items-center gap-2">
-      <Button variant="outline" size="icon-sm" onClick={() => step(-1)} aria-label="Previous month">
+    <div className="flex w-full items-center gap-2 sm:w-auto">
+      <Button
+        variant="outline"
+        size="icon-sm"
+        className="shrink-0"
+        onClick={() => step(-1)}
+        aria-label="Previous month"
+      >
         <ChevronLeft className="h-4 w-4" />
       </Button>
 
       <Select value={String(month)} onValueChange={(value) => onChange(Number(value), year)}>
-        <SelectTrigger className="w-[8.5rem]">
+        <SelectTrigger className="min-w-0 flex-1 sm:w-[8.5rem] sm:flex-none">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -49,7 +55,7 @@ export function MonthPicker({ month, year, onChange, yearsBack = 4 }: MonthPicke
       </Select>
 
       <Select value={String(year)} onValueChange={(value) => onChange(month, Number(value))}>
-        <SelectTrigger className="w-[6.5rem]">
+        <SelectTrigger className="w-[5.5rem] shrink-0 sm:w-[6.5rem]">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -61,7 +67,13 @@ export function MonthPicker({ month, year, onChange, yearsBack = 4 }: MonthPicke
         </SelectContent>
       </Select>
 
-      <Button variant="outline" size="icon-sm" onClick={() => step(1)} aria-label="Next month">
+      <Button
+        variant="outline"
+        size="icon-sm"
+        className="shrink-0"
+        onClick={() => step(1)}
+        aria-label="Next month"
+      >
         <ChevronRight className="h-4 w-4" />
       </Button>
     </div>

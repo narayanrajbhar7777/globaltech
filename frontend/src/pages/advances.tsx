@@ -18,14 +18,17 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { RecordCard, RecordCardList } from '@/components/record-card';
 import { useApiQuery } from '@/hooks/use-api-query';
 import { useDebouncedValue } from '@/hooks/use-debounced-value';
+import { useIsMobile } from '@/hooks/use-media-query';
 import { api } from '@/lib/api';
 import { formatDateTime, formatMoney, monthLabel } from '@/lib/format';
 import { useMonthState } from '@/pages/use-month-state';
 import type { AdvanceSummaryRow, Employee } from '@/types';
 
 export default function AdvancesPage() {
+  const isMobile = useIsMobile();
   const { month, year, setMonthYear } = useMonthState();
   const [allMonths, setAllMonths] = useState(true);
   const [search, setSearch] = useState('');
@@ -34,10 +37,10 @@ export default function AdvancesPage() {
   const debouncedSearch = useDebouncedValue(search, 300);
 
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [dialogEmployeeId, setDialogEmployeeId] = useState<string | undefined>(undefined);
+  const [dialogEmployeeId, setDialogEmployeeId] = useState<number | undefined>(undefined);
 
   const employeesQuery = useApiQuery<Employee[]>(
-    (signal) => api.get<Employee[]>('/employees', { status: 'ACTIVE' }, signal),
+    (signal) => api.get<Employee[]>('/employees', { status: 'Y' }, signal),
     [],
   );
 
@@ -59,9 +62,7 @@ export default function AdvancesPage() {
     const all = data ?? [];
     const needle = instantFilter.trim().toLowerCase();
     if (!needle) return all;
-    return all.filter(
-      (row) => row.name.toLowerCase().includes(needle) || row.code.toLowerCase().includes(needle),
-    );
+    return all.filter((row) => row.name.toLowerCase().includes(needle));
   }, [data, instantFilter]);
 
   const total = rows.reduce((sum, row) => sum + row.totalAmount, 0);
@@ -72,7 +73,7 @@ export default function AdvancesPage() {
     startTransition(() => setInstantFilter(value));
   }
 
-  function openAddFor(employeeId?: string) {
+  function openAddFor(employeeId?: number) {
     setDialogEmployeeId(employeeId);
     setDialogOpen(true);
   }
@@ -80,8 +81,6 @@ export default function AdvancesPage() {
   return (
     <div className="mx-auto flex h-full w-full max-w-6xl flex-col">
       <PageHeader
-        title="Advances"
-        description="Total advance paid per employee. Open a report to add or edit individual entries."
         actions={
           <Button onClick={() => openAddFor(undefined)} disabled={(employeesQuery.data?.length ?? 0) === 0}>
             <Plus className="h-4 w-4" />
@@ -97,7 +96,7 @@ export default function AdvancesPage() {
             <Input
               value={search}
               onChange={(event) => handleSearchChange(event.target.value)}
-              placeholder="Search by employee name or code…"
+              placeholder="Search by employee name…"
               className="pl-9"
             />
             {(fetching || isPending) && (
@@ -124,11 +123,40 @@ export default function AdvancesPage() {
           <ErrorState message={error} onRetry={refetch} />
         ) : rows.length === 0 ? (
           <EmptyState title="No employees found" description="Add employees before recording advances." />
+        ) : isMobile ? (
+          <RecordCardList>
+            {rows.map((row) => (
+              <RecordCard
+                key={row.employeeId}
+                title={row.name}
+                badge={row.status === 'N' ? <Badge variant="secondary">Inactive</Badge> : undefined}
+                value={formatMoney(row.totalAmount)}
+                valueLabel="Total"
+                fields={[
+                  { label: 'Entries', value: row.count },
+                  { label: 'Last advance', value: row.lastDate ? formatDateTime(row.lastDate) : '—' },
+                ]}
+                actions={
+                  <>
+                    <Button size="sm" variant="outline" onClick={() => openAddFor(row.employeeId)}>
+                      <HandCoins className="h-4 w-4" />
+                      Add amount
+                    </Button>
+                    <Button size="sm" variant="ghost" asChild>
+                      <Link to={`/advances/${row.employeeId}`}>
+                        <FileText className="h-4 w-4" />
+                        Report
+                      </Link>
+                    </Button>
+                  </>
+                }
+              />
+            ))}
+          </RecordCardList>
         ) : (
           <Table containerClassName="min-h-0 flex-1">
             <TableHeader className="sticky top-0 z-20 bg-card">
               <TableRow>
-                <TableHead className="w-[8rem]">Code</TableHead>
                 <TableHead>Name</TableHead>
                 <TableHead className="text-right">Total amount</TableHead>
                 <TableHead className="w-[12rem]">Last advance</TableHead>
@@ -138,7 +166,6 @@ export default function AdvancesPage() {
             <TableBody>
               {rows.map((row) => (
                 <TableRow key={row.employeeId}>
-                  <TableCell className="font-mono text-xs text-muted-foreground">{row.code}</TableCell>
                   <TableCell>
                     <div className="flex items-center gap-2">
                       <div className="min-w-0">
@@ -148,7 +175,7 @@ export default function AdvancesPage() {
                           {row.role ? ` · ${row.role}` : ''}
                         </p>
                       </div>
-                      {row.status === 'INACTIVE' && <Badge variant="secondary">Inactive</Badge>}
+                      {row.status === 'N' && <Badge variant="secondary">Inactive</Badge>}
                     </div>
                   </TableCell>
                   <TableCell className="text-right">
@@ -184,7 +211,7 @@ export default function AdvancesPage() {
             </TableBody>
             <TableFooter>
               <TableRow>
-                <TableCell colSpan={2}>
+                <TableCell>
                   {rows.length} employees · {entries} entries
                 </TableCell>
                 <TableCell className="text-right font-semibold">{formatMoney(total)}</TableCell>

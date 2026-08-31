@@ -2,7 +2,6 @@ import { CalendarDays, Eraser, Loader2, Save, Search, Wand2 } from 'lucide-react
 import { useEffect, useMemo, useState, useTransition } from 'react';
 import { toast } from 'sonner';
 import { MonthPicker } from '@/components/month-picker';
-import { PageHeader } from '@/components/page-header';
 import { EmptyState, ErrorState, TableSkeleton } from '@/components/states';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -20,11 +19,15 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { RecordCard, RecordCardList } from '@/components/record-card';
+import { useAuth } from '@/context/auth-context';
 import { useApiQuery } from '@/hooks/use-api-query';
+import { useIsMobile } from '@/hooks/use-media-query';
 import { ApiError, api } from '@/lib/api';
 import {
   computeSpanHours,
   computeWorkingHours,
+  formatDate,
   formatHours,
   monthLabel,
   toDateInput,
@@ -35,6 +38,7 @@ import type {
   DailyAttendanceResponse,
   DailyAttendanceRow,
   MonthlyAttendanceResponse,
+  PunchSource,
 } from '@/types';
 
 interface EditableRow {
@@ -43,6 +47,10 @@ interface EditableRow {
   lunchHours: string;
   /** When false the lunch break is recorded but not subtracted from the day. */
   deductLunch: boolean;
+  /** Carried through untouched: punch sources come from the device sync, not
+      from this grid, and the server nulls whatever the payload omits. */
+  inSource: PunchSource | null;
+  outSource: PunchSource | null;
 }
 
 const DEFAULT_SHIFT: EditableRow = {
@@ -50,24 +58,34 @@ const DEFAULT_SHIFT: EditableRow = {
   endTime: '18:00',
   lunchHours: '1',
   deductLunch: true,
+  inSource: null,
+  outSource: null,
 };
 
-function toEditable(rows: DailyAttendanceRow[]): Record<string, EditableRow> {
-  return Object.fromEntries(
-    rows.map((row) => [
-      row.employeeId,
-      {
-        startTime: row.startTime,
-        endTime: row.endTime,
-        lunchHours: String(row.lunchHours ?? 0),
-        // A stored lunch of 0 means nothing was deducted for that day.
-        deductLunch: (row.lunchHours ?? 0) > 0,
-      },
-    ]),
-  );
+function toEditable(rows: DailyAttendanceRow[]): Record<number, EditableRow> {
+  const map: Record<number, EditableRow> = {};
+  for (const row of rows) {
+    map[row.employeeId] = {
+      startTime: row.startTime,
+      endTime: row.endTime,
+      lunchHours: String(row.lunchHours ?? 0),
+      // A stored lunch of 0 means nothing was deducted for that day.
+      deductLunch: (row.lunchHours ?? 0) > 0,
+      inSource: row.inSource,
+      outSource: row.outSource,
+    };
+  }
+  return map;
 }
 
-const BLANK_ROW: EditableRow = { startTime: '', endTime: '', lunchHours: '0', deductLunch: false };
+const BLANK_ROW: EditableRow = {
+  startTime: '',
+  endTime: '',
+  lunchHours: '0',
+  deductLunch: false,
+  inSource: null,
+  outSource: null,
+};
 
 /** Lunch hours that actually count against the day. */
 function effectiveLunch(edit: EditableRow): number {
@@ -75,14 +93,16 @@ function effectiveLunch(edit: EditableRow): number {
 }
 
 function DailyTab() {
+  const isMobile = useIsMobile();
+  const { isAdmin } = useAuth();
   const [date, setDate] = useState(toDateInput());
-  const [edits, setEdits] = useState<Record<string, EditableRow>>({});
+  const [edits, setEdits] = useState<Record<number, EditableRow>>({});
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState('');
   const [filterTerm, setFilterTerm] = useState('');
   const [isPending, startTransition] = useTransition();
   /** Employees whose rows will be written when saving. */
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [selected, setSelected] = useState<Set<number>>(new Set());
   /** Bulk-entry values applied to every selected employee at once. */
   const [bulk, setBulk] = useState<EditableRow>({ ...DEFAULT_SHIFT });
 
@@ -106,9 +126,7 @@ function DailyTab() {
     if (!needle) return rows;
     return rows.filter(
       (row) =>
-        row.name.toLowerCase().includes(needle) ||
-        row.code.toLowerCase().includes(needle) ||
-        (row.role ?? '').toLowerCase().includes(needle),
+        row.name.toLowerCase().includes(needle) || (row.role ?? '').toLowerCase().includes(needle),
     );
   }, [rows, filterTerm]);
 
@@ -117,14 +135,14 @@ function DailyTab() {
     startTransition(() => setFilterTerm(value));
   }
 
-  function update(employeeId: string, patch: Partial<EditableRow>) {
+  function update(employeeId: number, patch: Partial<EditableRow>) {
     setEdits((prev) => ({
       ...prev,
       [employeeId]: { ...DEFAULT_SHIFT, ...prev[employeeId], ...patch },
     }));
   }
 
-  function toggleRow(employeeId: string, checked: boolean) {
+  function toggleRow(employeeId: number, checked: boolean) {
     setSelected((prev) => {
       const next = new Set(prev);
       if (checked) next.add(employeeId);
@@ -193,7 +211,12 @@ function DailyTab() {
       for (const row of selectedVisible) {
         const edit = next[row.employeeId];
         if (onlyEmpty && (edit?.startTime || edit?.endTime)) continue;
-        next[row.employeeId] = { ...bulk };
+        // Bulk entry sets the shift, never the capture source.
+        next[row.employeeId] = {
+          ...bulk,
+          inSource: edit?.inSource ?? null,
+          outSource: edit?.outSource ?? null,
+        };
       }
       return next;
     });
@@ -234,6 +257,10 @@ function DailyTab() {
             employeeId: row.employeeId,
             startTime: edit.startTime || null,
             endTime: edit.endTime || null,
+            // Echoed back so an edit here does not erase where the original
+            // punch was captured — the server nulls whatever it is not sent.
+            inSource: edit.inSource,
+            outSource: edit.outSource,
             // Sending 0 when the toggle is off is what makes the day pay the
             // full span; the server recomputes hours from these three fields.
             lunchHours: effectiveLunch(edit),
@@ -255,8 +282,9 @@ function DailyTab() {
 
   return (
     <Card className="flex h-full min-h-0 flex-col overflow-hidden">
-      {/* Single header: date, search, bulk entry and every action on one bar. */}
-      <div className="flex shrink-0 flex-wrap items-end gap-3 border-b p-4">
+      {/* Single header: date, search, bulk entry and every action on one bar.
+          Two columns on a phone, a single wrapping row from `sm` up. */}
+      <div className="grid shrink-0 grid-cols-2 items-end gap-3 border-b p-3 sm:flex sm:flex-wrap sm:p-4">
         <div className="space-y-1.5">
           <Label htmlFor="attendance-date" className="text-xs text-muted-foreground">
             Date
@@ -268,11 +296,14 @@ function DailyTab() {
               type="date"
               value={date}
               onChange={(event) => setDate(event.target.value)}
-              className="w-[10.5rem] pl-8"
+              className="w-full pl-8 sm:w-[10.5rem]"
             />
           </div>
         </div>
 
+        {/* Everything past the date is admin-only: employees read their own row. */}
+        {isAdmin && (
+          <>
         <div className="space-y-1.5">
           <Label htmlFor="attendance-search" className="text-xs text-muted-foreground">
             Search
@@ -283,8 +314,8 @@ function DailyTab() {
               id="attendance-search"
               value={search}
               onChange={(event) => handleSearchChange(event.target.value)}
-              placeholder="Name, code or role…"
-              className="w-[13rem] pl-8"
+              placeholder="Name or role…"
+              className="w-full pl-8 sm:w-[13rem]"
             />
             {isPending && (
               <Loader2 className="absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-muted-foreground" />
@@ -292,7 +323,7 @@ function DailyTab() {
           </div>
         </div>
 
-        <div className="h-9 w-px bg-border" aria-hidden />
+        <div className="hidden h-9 w-px bg-border sm:block" aria-hidden />
 
         <div className="space-y-1.5">
           <Label htmlFor="bulk-start" className="text-xs text-muted-foreground">
@@ -303,7 +334,7 @@ function DailyTab() {
             type="time"
             value={bulk.startTime}
             onChange={(event) => setBulk((prev) => ({ ...prev, startTime: event.target.value }))}
-            className="w-[8.5rem]"
+            className="w-full sm:w-[8.5rem]"
           />
         </div>
 
@@ -316,7 +347,7 @@ function DailyTab() {
             type="time"
             value={bulk.endTime}
             onChange={(event) => setBulk((prev) => ({ ...prev, endTime: event.target.value }))}
-            className="w-[8.5rem]"
+            className="w-full sm:w-[8.5rem]"
           />
         </div>
 
@@ -333,7 +364,7 @@ function DailyTab() {
             value={bulk.lunchHours}
             disabled={!bulk.deductLunch}
             onChange={(event) => setBulk((prev) => ({ ...prev, lunchHours: event.target.value }))}
-            className="w-[6rem]"
+            className="w-full sm:w-[6rem]"
           />
         </div>
 
@@ -357,7 +388,7 @@ function DailyTab() {
 
         <Button
           size="sm"
-          className="h-9"
+          className="h-9 w-full sm:w-auto"
           onClick={() => applyBulk(false)}
           disabled={loading || selectedVisible.length === 0}
           title={`Apply ${bulk.startTime}–${bulk.endTime} to the selected rows`}
@@ -366,7 +397,7 @@ function DailyTab() {
           Apply ({selectedVisible.length})
         </Button>
 
-        <div className="ml-auto flex flex-wrap items-end gap-2">
+        <div className="col-span-2 flex flex-wrap items-end gap-2 sm:ml-auto">
           <span className="flex h-9 items-center whitespace-nowrap text-sm text-muted-foreground">
             {selected.size} selected ·{' '}
             {computeWorkingHours(bulk.startTime, bulk.endTime, effectiveLunch(bulk)).toFixed(2)} hr
@@ -374,7 +405,7 @@ function DailyTab() {
           <Button
             variant="outline"
             size="sm"
-            className="h-9"
+            className="h-9 flex-1 sm:flex-none"
             onClick={clearSelected}
             disabled={loading || selectedVisible.length === 0}
           >
@@ -382,7 +413,7 @@ function DailyTab() {
             Clear
           </Button>
           <Button
-            className="h-9"
+            className="h-9 flex-1 sm:flex-none"
             size="sm"
             onClick={saveSelected}
             disabled={saving || loading || selected.size === 0 || !dirty}
@@ -391,6 +422,8 @@ function DailyTab() {
             Save ({selected.size})
           </Button>
         </div>
+          </>
+        )}
       </div>
 
       {loading ? (
@@ -401,18 +434,122 @@ function DailyTab() {
         <EmptyState title="No active employees" description="Add employees before recording attendance." />
       ) : visibleRows.length === 0 ? (
         <EmptyState title="No matching employees" description={`Nothing matches “${search}”.`} />
+      ) : isMobile ? (
+        <>
+          {isAdmin && (
+            <div className="flex shrink-0 items-center gap-2 border-b p-3 text-sm">
+              <Checkbox
+                checked={allVisibleSelected}
+                onCheckedChange={(checked) => toggleVisible(checked === true)}
+                aria-label="Select all listed employees"
+              />
+              <span className="text-muted-foreground">Select all · {selected.size} selected</span>
+            </div>
+          )}
+          <RecordCardList>
+            {visibleRows.map((row) => {
+              const edit = edits[row.employeeId] ?? BLANK_ROW;
+              const isSelected = selected.has(row.employeeId);
+              const spanHours = computeSpanHours(edit.startTime, edit.endTime);
+              const actualHours = computeWorkingHours(
+                edit.startTime,
+                edit.endTime,
+                effectiveLunch(edit),
+              );
+              return (
+                <RecordCard
+                  key={row.employeeId}
+                  title={row.name}
+                  badge={row.status === 'N' ? <Badge variant="secondary">Inactive</Badge> : undefined}
+                  value={actualHours.toFixed(2)}
+                  valueLabel="Actual hr"
+                  className={cn(isAdmin && !isSelected && 'opacity-60')}
+                  leading={
+                    isAdmin ? (
+                      <Checkbox
+                        checked={isSelected}
+                        onCheckedChange={(checked) => toggleRow(row.employeeId, checked === true)}
+                        aria-label={`Select ${row.name}`}
+                      />
+                    ) : undefined
+                  }
+                >
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <Label className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                        Start time
+                      </Label>
+                      <Input
+                        type="time"
+                        value={edit.startTime}
+                        disabled={!isSelected}
+                        onChange={(event) => update(row.employeeId, { startTime: event.target.value })}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                        End time
+                      </Label>
+                      <Input
+                        type="time"
+                        value={edit.endTime}
+                        disabled={!isSelected}
+                        onChange={(event) => update(row.employeeId, { endTime: event.target.value })}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                        Lunch hr
+                      </Label>
+                      <Input
+                        type="number"
+                        min="0"
+                        max="24"
+                        step="0.25"
+                        value={edit.lunchHours}
+                        disabled={!isAdmin || !isSelected || !edit.deductLunch}
+                        onChange={(event) => update(row.employeeId, { lunchHours: event.target.value })}
+                      />
+                    </div>
+                    <div className="flex flex-col justify-end gap-1.5 pb-1">
+                      <label className="flex items-center gap-2 text-sm">
+                        <Checkbox
+                          checked={edit.deductLunch}
+                          disabled={!isSelected}
+                          onCheckedChange={(checked) =>
+                            update(row.employeeId, {
+                              deductLunch: checked === true,
+                              lunchHours:
+                                checked === true && (Number(edit.lunchHours) || 0) === 0
+                                  ? DEFAULT_SHIFT.lunchHours
+                                  : edit.lunchHours,
+                            })
+                          }
+                          aria-label={`Deduct lunch for ${row.name}`}
+                        />
+                        Deduct lunch
+                      </label>
+                      <p className="text-xs text-muted-foreground">Total {spanHours.toFixed(2)} hr</p>
+                    </div>
+                  </div>
+                </RecordCard>
+              );
+            })}
+          </RecordCardList>
+        </>
       ) : (
         <Table containerClassName="min-h-0 flex-1">
           <TableHeader className="sticky top-0 z-20 bg-card">
             <TableRow>
-              <TableHead className="w-10">
-                <Checkbox
-                  checked={allVisibleSelected}
-                  onCheckedChange={(checked) => toggleVisible(checked === true)}
-                  aria-label="Select all listed employees"
-                />
-              </TableHead>
-              <TableHead className="w-[6.5rem]">Code</TableHead>
+              {isAdmin && (
+                <TableHead className="w-10">
+                  <Checkbox
+                    checked={allVisibleSelected}
+                    onCheckedChange={(checked) => toggleVisible(checked === true)}
+                    aria-label="Select all listed employees"
+                  />
+                </TableHead>
+              )}
               <TableHead className="min-w-[11rem]">Name</TableHead>
               <TableHead className="w-[8.5rem]">Start time</TableHead>
               <TableHead className="w-[8.5rem]">End time</TableHead>
@@ -433,26 +570,27 @@ function DailyTab() {
                 effectiveLunch(edit),
               );
               return (
-                <TableRow key={row.employeeId} className={cn(!isSelected && 'opacity-60')}>
-                  <TableCell>
-                    <Checkbox
-                      checked={isSelected}
-                      onCheckedChange={(checked) => toggleRow(row.employeeId, checked === true)}
-                      aria-label={`Select ${row.name}`}
-                    />
-                  </TableCell>
-                  <TableCell className="font-mono text-xs text-muted-foreground">{row.code}</TableCell>
+                <TableRow key={row.employeeId} className={cn(isAdmin && !isSelected && 'opacity-60')}>
+                  {isAdmin && (
+                    <TableCell>
+                      <Checkbox
+                        checked={isSelected}
+                        onCheckedChange={(checked) => toggleRow(row.employeeId, checked === true)}
+                        aria-label={`Select ${row.name}`}
+                      />
+                    </TableCell>
+                  )}
                   <TableCell>
                     <div className="flex items-center gap-2">
                       <p className="truncate font-medium">{row.name}</p>
-                      {row.status === 'INACTIVE' && <Badge variant="secondary">Inactive</Badge>}
+                      {row.status === 'N' && <Badge variant="secondary">Inactive</Badge>}
                     </div>
                   </TableCell>
                   <TableCell>
                     <Input
                       type="time"
                       value={edit.startTime}
-                      disabled={!isSelected}
+                      disabled={!isAdmin || !isSelected}
                       onChange={(event) => update(row.employeeId, { startTime: event.target.value })}
                     />
                   </TableCell>
@@ -460,14 +598,14 @@ function DailyTab() {
                     <Input
                       type="time"
                       value={edit.endTime}
-                      disabled={!isSelected}
+                      disabled={!isAdmin || !isSelected}
                       onChange={(event) => update(row.employeeId, { endTime: event.target.value })}
                     />
                   </TableCell>
                   <TableCell className="text-center">
                     <Checkbox
                       checked={edit.deductLunch}
-                      disabled={!isSelected}
+                      disabled={!isAdmin || !isSelected}
                       onCheckedChange={(checked) =>
                         update(row.employeeId, {
                           deductLunch: checked === true,
@@ -488,7 +626,7 @@ function DailyTab() {
                       max="24"
                       step="0.25"
                       value={edit.lunchHours}
-                      disabled={!isSelected || !edit.deductLunch}
+                      disabled={!isAdmin || !isSelected || !edit.deductLunch}
                       onChange={(event) => update(row.employeeId, { lunchHours: event.target.value })}
                     />
                   </TableCell>
@@ -508,7 +646,7 @@ function DailyTab() {
           </TableBody>
           <TableFooter>
             <TableRow>
-              <TableCell colSpan={7}>
+              <TableCell colSpan={isAdmin ? 6 : 5}>
                 {totals.present} of {visibleRows.length} listed present
                 {visibleRows.length !== rows.length && ` · ${rows.length} employees total`}
               </TableCell>
@@ -526,95 +664,213 @@ function DailyTab() {
   );
 }
 
+const SOURCE_LABEL: Record<PunchSource, string> = { DEVICE: 'Device', MOBILE: 'Mobile' };
+
+/** Where a punch was captured — blank for a day entered by hand in the grid. */
+function SourceBadge({ source }: { source: PunchSource | null }) {
+  if (!source) return <span className="text-muted-foreground/40">—</span>;
+  return (
+    <Badge variant={source === 'DEVICE' ? 'secondary' : 'outline'} className="font-normal">
+      {SOURCE_LABEL[source]}
+    </Badge>
+  );
+}
+
+/** Time as stored ("09:00"), or a dash when the punch is missing. */
+function punchTime(value: string) {
+  return value || '—';
+}
+
 function MonthlyTab() {
+  const isMobile = useIsMobile();
   const { month, year, setMonthYear } = useMonthState();
+  const [search, setSearch] = useState('');
+  const [filterTerm, setFilterTerm] = useState('');
+  const [isPending, startTransition] = useTransition();
 
   const { data, loading, error, refetch } = useApiQuery<MonthlyAttendanceResponse>(
     (signal) => api.get<MonthlyAttendanceResponse>('/attendance/monthly', { month, year }, signal),
     [month, year],
   );
 
-  const days = useMemo(
-    () => Array.from({ length: data?.daysInMonth ?? 31 }, (_, index) => index + 1),
-    [data?.daysInMonth],
-  );
+  const entries = useMemo(() => data?.entries ?? [], [data]);
 
-  const rows = data?.employees ?? [];
-  const grandTotal = rows.reduce((sum, row) => sum + row.totalHours, 0);
+  const visibleEntries = useMemo(() => {
+    const needle = filterTerm.trim().toLowerCase();
+    if (!needle) return entries;
+    return entries.filter(
+      (entry) =>
+        entry.name.toLowerCase().includes(needle) ||
+        (entry.role ?? '').toLowerCase().includes(needle),
+    );
+  }, [entries, filterTerm]);
+
+  function handleSearchChange(value: string) {
+    setSearch(value);
+    startTransition(() => setFilterTerm(value));
+  }
+
+  /** The footer counts what is on screen; the header band covers the month. */
+  const shown = useMemo(() => {
+    const hours = visibleEntries.reduce((sum, entry) => sum + entry.totalWorkingHours, 0);
+    return {
+      hours: Math.round(hours * 100) / 100,
+      employees: new Set(visibleEntries.map((entry) => entry.employeeId)).size,
+    };
+  }, [visibleEntries]);
+
+  const totals = data?.totals;
 
   return (
     <Card className="flex h-full min-h-0 flex-col overflow-hidden">
-      <div className="flex shrink-0 flex-col gap-3 border-b p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p className="text-sm font-medium">
-            {monthLabel(month)} {year}
-          </p>
-          <p className="text-xs text-muted-foreground">Hours worked per day. Scroll sideways for all days.</p>
+      <div className="flex shrink-0 flex-col gap-3 border-b p-3 sm:p-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-sm font-medium">
+              {monthLabel(month)} {year}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              One row per employee per day worked, with where each punch came from.
+            </p>
+          </div>
+          <MonthPicker month={month} year={year} onChange={setMonthYear} />
         </div>
-        <MonthPicker month={month} year={year} onChange={setMonthYear} />
+
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={search}
+              onChange={(event) => handleSearchChange(event.target.value)}
+              placeholder="Name or role…"
+              aria-label="Filter punch log"
+              className="w-full pl-8 sm:w-[13rem]"
+            />
+            {isPending && (
+              <Loader2 className="absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-muted-foreground" />
+            )}
+          </div>
+
+          {totals && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              <span>
+                <span className="font-medium text-foreground">{totals.entries}</span> entries
+              </span>
+              <span>
+                <span className="font-medium text-foreground">{totals.employees}</span> employees
+              </span>
+              <span>
+                <span className="font-medium text-foreground">{formatHours(totals.totalHours)}</span>{' '}
+                worked
+              </span>
+              <span>
+                <span className="font-medium text-foreground">{totals.devicePunches}</span> device ·{' '}
+                <span className="font-medium text-foreground">{totals.mobilePunches}</span> mobile
+              </span>
+            </div>
+          )}
+        </div>
       </div>
 
       {loading ? (
-        <TableSkeleton columns={8} />
+        <TableSkeleton columns={7} />
       ) : error ? (
         <ErrorState message={error} onRetry={refetch} />
-      ) : rows.length === 0 ? (
+      ) : entries.length === 0 ? (
         <EmptyState title="Nothing recorded" description="No attendance found for this month." />
+      ) : visibleEntries.length === 0 ? (
+        <EmptyState title="No matching entries" description={`Nothing matches “${search}”.`} />
+      ) : isMobile ? (
+        <RecordCardList>
+          {visibleEntries.map((entry) => (
+            <RecordCard
+              key={entry.id}
+              title={entry.name}
+              badge={entry.status === 'N' ? <Badge variant="secondary">Inactive</Badge> : undefined}
+              value={entry.totalWorkingHours.toFixed(2)}
+              valueLabel="Hours"
+              fields={[
+                { label: 'Date', value: formatDate(entry.date) },
+                { label: 'Lunch hr', value: entry.lunchHours.toFixed(2) },
+                {
+                  label: 'In',
+                  value: (
+                    <span className="flex items-center gap-1.5">
+                      {punchTime(entry.startTime)}
+                      <SourceBadge source={entry.inSource} />
+                    </span>
+                  ),
+                },
+                {
+                  label: 'Out',
+                  value: (
+                    <span className="flex items-center gap-1.5">
+                      {punchTime(entry.endTime)}
+                      <SourceBadge source={entry.outSource} />
+                    </span>
+                  ),
+                },
+              ]}
+            />
+          ))}
+        </RecordCardList>
       ) : (
         <Table containerClassName="min-h-0 flex-1">
           <TableHeader className="sticky top-0 z-20 bg-card">
             <TableRow>
-              <TableHead className="sticky left-0 z-30 w-24 bg-card">Code</TableHead>
-              <TableHead className="sticky left-24 z-30 min-w-[11rem] bg-card">Name</TableHead>
-              {days.map((day) => (
-                <TableHead key={day} className="w-12 px-0 text-center">
-                  {day}
-                </TableHead>
-              ))}
-              <TableHead className="w-16 px-3 text-right">Days</TableHead>
-              <TableHead className="sticky right-0 z-30 w-24 bg-card px-3 text-right">Total</TableHead>
+              <TableHead className="w-[7.5rem]">Date</TableHead>
+              <TableHead className="min-w-[11rem]">Name</TableHead>
+              <TableHead className="w-[6rem]">In</TableHead>
+              <TableHead className="w-[6rem]">Out</TableHead>
+              <TableHead className="w-[6.5rem]">In source</TableHead>
+              <TableHead className="w-[6.5rem]">Out source</TableHead>
+              <TableHead className="w-[6rem] text-right">Lunch hr</TableHead>
+              <TableHead className="w-[6.5rem] text-right">Hours</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {rows.map((row) => (
-              <TableRow key={row.employeeId}>
-                <TableCell className="sticky left-0 z-10 w-24 bg-card font-mono text-xs text-muted-foreground">
-                  {row.code}
+            {visibleEntries.map((entry) => (
+              <TableRow key={entry.id}>
+                <TableCell className="whitespace-nowrap text-muted-foreground">
+                  {formatDate(entry.date)}
                 </TableCell>
-                <TableCell className="sticky left-24 z-10 bg-card">
-                  <p className="truncate font-medium">{row.name}</p>
+                <TableCell>
+                  <div className="flex items-center gap-2">
+                    <p className="truncate font-medium">{entry.name}</p>
+                    {entry.status === 'N' && <Badge variant="secondary">Inactive</Badge>}
+                  </div>
                 </TableCell>
-                {days.map((day) => {
-                  const hours = row.days[String(day)] ?? 0;
-                  return (
-                    <TableCell
-                      key={day}
-                      className={cn(
-                        'px-0 text-center text-xs tabular-nums',
-                        hours > 0 ? 'font-medium' : 'text-muted-foreground/40',
-                      )}
-                      title={hours > 0 ? `${hours} hours on ${day} ${monthLabel(month)}` : 'Absent'}
-                    >
-                      {hours > 0 ? hours : '·'}
-                    </TableCell>
-                  );
-                })}
-                <TableCell className="text-right tabular-nums">{row.daysPresent}</TableCell>
-                <TableCell className="sticky right-0 z-10 bg-card text-right font-semibold tabular-nums">
-                  {row.totalHours.toFixed(2)}
+                <TableCell className="tabular-nums">{punchTime(entry.startTime)}</TableCell>
+                <TableCell className="tabular-nums">{punchTime(entry.endTime)}</TableCell>
+                <TableCell>
+                  <SourceBadge source={entry.inSource} />
+                </TableCell>
+                <TableCell>
+                  <SourceBadge source={entry.outSource} />
+                </TableCell>
+                <TableCell className="text-right tabular-nums text-muted-foreground">
+                  {entry.lunchHours.toFixed(2)}
+                </TableCell>
+                <TableCell
+                  className={cn(
+                    'text-right font-semibold tabular-nums',
+                    entry.totalWorkingHours === 0 && 'text-muted-foreground',
+                  )}
+                >
+                  {entry.totalWorkingHours.toFixed(2)}
                 </TableCell>
               </TableRow>
             ))}
           </TableBody>
           <TableFooter>
             <TableRow>
-              <TableCell className="sticky left-0 bg-muted/50" colSpan={2}>
-                {rows.length} employees
+              <TableCell colSpan={6}>
+                {visibleEntries.length} entries · {shown.employees} employees
+                {visibleEntries.length !== entries.length && ` · ${entries.length} in the month`}
               </TableCell>
-              <TableCell colSpan={days.length} />
               <TableCell />
-              <TableCell className="sticky right-0 bg-muted/50 text-right font-semibold">
-                {formatHours(grandTotal)}
+              <TableCell className="text-right font-semibold tabular-nums">
+                {shown.hours.toFixed(2)}
               </TableCell>
             </TableRow>
           </TableFooter>
@@ -627,8 +883,6 @@ function MonthlyTab() {
 export default function AttendancePage() {
   return (
     <div className="mx-auto flex h-full w-full max-w-[100rem] flex-col">
-      <PageHeader title="Attendance" description="Record daily hours and review the monthly grid." />
-
       <Tabs defaultValue="daily" className="flex min-h-0 flex-1 flex-col">
         <TabsList className="w-fit shrink-0">
           <TabsTrigger value="daily">Daily</TabsTrigger>

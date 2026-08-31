@@ -44,9 +44,6 @@ npm run dev                   # http://localhost:7777
 The dev server proxies `/api` and `/uploads` to the backend, so no `VITE_API_URL`
 is needed locally and there are no CORS issues.
 
-**Default login:** `admin` / `admin123` — change it from the account menu (or set
-`SEED_ADMIN_PASSWORD` before seeding).
-
 ### Running on a LAN IP
 
 Both servers bind to every interface, so the app is reachable from other devices:

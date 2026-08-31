@@ -10,6 +10,8 @@ interface StatCardProps {
   icon: LucideIcon;
   tone?: 'default' | 'success' | 'warning' | 'destructive';
   loading?: boolean;
+  /** Controls that scope this one tile — its period picker, for instance. */
+  footer?: React.ReactNode;
 }
 
 const TONES: Record<NonNullable<StatCardProps['tone']>, string> = {
@@ -19,22 +21,33 @@ const TONES: Record<NonNullable<StatCardProps['tone']>, string> = {
   destructive: 'bg-destructive/10 text-destructive',
 };
 
-export function StatCard({ label, value, hint, icon: Icon, tone = 'default', loading }: StatCardProps) {
+export function StatCard({
+  label,
+  value,
+  hint,
+  icon: Icon,
+  tone = 'default',
+  loading,
+  footer,
+}: StatCardProps) {
   return (
-    <Card>
-      <CardContent className="flex items-start justify-between gap-4 p-5">
-        <div className="min-w-0">
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
-          {loading ? (
-            <Skeleton className="mt-2 h-7 w-24" />
-          ) : (
-            <p className="mt-1.5 truncate text-2xl font-semibold tracking-tight">{value}</p>
-          )}
-          {hint && !loading && <p className="mt-1 truncate text-xs text-muted-foreground">{hint}</p>}
+    <Card className="flex flex-col">
+      <CardContent className="flex flex-1 flex-col p-5">
+        <div className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+            {loading ? (
+              <Skeleton className="mt-2 h-7 w-24" />
+            ) : (
+              <p className="mt-1.5 truncate text-2xl font-semibold tracking-tight">{value}</p>
+            )}
+            {hint && !loading && <p className="mt-1 truncate text-xs text-muted-foreground">{hint}</p>}
+          </div>
+          <span className={cn('flex h-10 w-10 shrink-0 items-center justify-center rounded-lg', TONES[tone])}>
+            <Icon className="h-5 w-5" />
+          </span>
         </div>
-        <span className={cn('flex h-10 w-10 shrink-0 items-center justify-center rounded-lg', TONES[tone])}>
-          <Icon className="h-5 w-5" />
-        </span>
+        {footer && <div className="mt-auto pt-3">{footer}</div>}
       </CardContent>
     </Card>
   );

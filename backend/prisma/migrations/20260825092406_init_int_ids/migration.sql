@@ -1,10 +1,11 @@
 -- CreateTable
 CREATE TABLE "User" (
-    "id" TEXT NOT NULL,
+    "id" SERIAL NOT NULL,
     "username" TEXT NOT NULL,
     "passwordHash" TEXT NOT NULL,
     "name" TEXT NOT NULL,
     "role" TEXT NOT NULL DEFAULT 'ADMIN',
+    "employeeId" INTEGER,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
@@ -13,8 +14,8 @@ CREATE TABLE "User" (
 
 -- CreateTable
 CREATE TABLE "Employee" (
-    "id" TEXT NOT NULL,
-    "code" TEXT NOT NULL,
+    "id" SERIAL NOT NULL,
+    "code" INTEGER NOT NULL,
     "name" TEXT NOT NULL,
     "role" TEXT DEFAULT 'Worker',
     "contactNo" TEXT NOT NULL,
@@ -32,8 +33,8 @@ CREATE TABLE "Employee" (
 
 -- CreateTable
 CREATE TABLE "Attendance" (
-    "id" TEXT NOT NULL,
-    "employeeId" TEXT NOT NULL,
+    "id" SERIAL NOT NULL,
+    "employeeId" INTEGER NOT NULL,
     "date" TIMESTAMP(3) NOT NULL,
     "startTime" TEXT NOT NULL,
     "endTime" TEXT NOT NULL,
@@ -47,9 +48,9 @@ CREATE TABLE "Attendance" (
 
 -- CreateTable
 CREATE TABLE "Advance" (
-    "id" TEXT NOT NULL,
-    "code" TEXT NOT NULL,
-    "employeeId" TEXT NOT NULL,
+    "id" SERIAL NOT NULL,
+    "code" INTEGER NOT NULL,
+    "employeeId" INTEGER NOT NULL,
     "dateTime" TIMESTAMP(3) NOT NULL,
     "amount" DOUBLE PRECISION NOT NULL,
     "note" TEXT,
@@ -63,8 +64,8 @@ CREATE TABLE "Advance" (
 
 -- CreateTable
 CREATE TABLE "Salary" (
-    "id" TEXT NOT NULL,
-    "employeeId" TEXT NOT NULL,
+    "id" SERIAL NOT NULL,
+    "employeeId" INTEGER NOT NULL,
     "month" INTEGER NOT NULL,
     "year" INTEGER NOT NULL,
     "rate" DOUBLE PRECISION NOT NULL,
@@ -81,6 +82,12 @@ CREATE TABLE "Salary" (
 
 -- CreateIndex
 CREATE UNIQUE INDEX "User_username_key" ON "User"("username");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "User_employeeId_key" ON "User"("employeeId");
+
+-- CreateIndex
+CREATE INDEX "User_role_idx" ON "User"("role");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "Employee_code_key" ON "Employee"("code");
@@ -111,6 +118,9 @@ CREATE INDEX "Salary_month_year_idx" ON "Salary"("month", "year");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "Salary_employeeId_month_year_key" ON "Salary"("employeeId", "month", "year");
+
+-- AddForeignKey
+ALTER TABLE "User" ADD CONSTRAINT "User_employeeId_fkey" FOREIGN KEY ("employeeId") REFERENCES "Employee"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "Attendance" ADD CONSTRAINT "Attendance_employeeId_fkey" FOREIGN KEY ("employeeId") REFERENCES "Employee"("id") ON DELETE CASCADE ON UPDATE CASCADE;

@@ -25,6 +25,7 @@ import { toDateTimeInput } from '@/lib/format';
 import type { Advance, AdvanceType, Employee } from '@/types';
 
 interface FormState {
+  /** Kept as a string because Radix Select values must be strings. */
   employeeId: string;
   dateTime: string;
   amount: string;
@@ -49,7 +50,7 @@ interface AdvanceDialogProps {
   advance: Advance | null;
   employees: Employee[];
   /** Pre-selects and locks the employee (used on an employee's report page). */
-  lockedEmployeeId?: string;
+  lockedEmployeeId?: number;
   onOpenChange: (open: boolean) => void;
   onSaved: () => void;
 }
@@ -74,13 +75,13 @@ export function AdvanceDialog({
     setForm(
       advance
         ? {
-            employeeId: advance.employeeId,
+            employeeId: String(advance.employeeId),
             dateTime: toDateTimeInput(advance.dateTime),
             amount: String(advance.amount),
             type: advance.type,
             note: advance.note ?? '',
           }
-        : emptyForm(lockedEmployeeId ?? ''),
+        : emptyForm(lockedEmployeeId ? String(lockedEmployeeId) : ''),
     );
   }, [open, advance, lockedEmployeeId]);
 
@@ -109,7 +110,7 @@ export function AdvanceDialog({
         if (removeAttachment && !file) formData.append('removeAttachment', 'true');
         body = formData;
       } else {
-        body = { ...form, amount: Number(form.amount) };
+        body = { ...form, employeeId: Number(form.employeeId), amount: Number(form.amount) };
       }
 
       if (advance) await api.put(`/advances/${advance.id}`, body);
@@ -126,7 +127,7 @@ export function AdvanceDialog({
   }
 
   const existingAttachment = advance?.attachmentPath && !removeAttachment ? advance.attachmentPath : null;
-  const lockedEmployee = employees.find((employee) => employee.id === form.employeeId);
+  const lockedEmployee = employees.find((employee) => String(employee.id) === form.employeeId);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -145,7 +146,7 @@ export function AdvanceDialog({
               <Input
                 id="advance-employee"
                 readOnly
-                value={lockedEmployee ? `${lockedEmployee.code} · ${lockedEmployee.name}` : 'Selected employee'}
+                value={lockedEmployee ? lockedEmployee.name : 'Selected employee'}
                 className="bg-muted"
               />
             ) : (
@@ -155,8 +156,9 @@ export function AdvanceDialog({
                 </SelectTrigger>
                 <SelectContent>
                   {employees.map((employee) => (
-                    <SelectItem key={employee.id} value={employee.id}>
-                      {employee.code} · {employee.name}
+                    <SelectItem key={employee.id} value={String(employee.id)}>
+                      {employee.name}
+                      {employee.role ? ` · ${employee.role}` : ''}
                     </SelectItem>
                   ))}
                 </SelectContent>
